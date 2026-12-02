@@ -4,7 +4,7 @@ title: Licenses and redistribution
 description: Identify the application license and the notices required for each library layer.
 section: Reference
 order: 10
-revision: 1
+revision: 2
 ---
 
 ## CyTexyr license {#project}
@@ -38,3 +38,10 @@ dependency notices in `Documentation/DocData/`; preserve the complete directory.
 CyDoc's generator is a separate development tool, not a C++ runtime dependency.
 Node.js is needed only to regenerate the manual. No optional media engine is
 enabled in this text-only export.
+
+## Optional profiling {#tracing}
+
+CyInsightLib 0.1.0 uses the MIT License, Copyright (c) 2026 Cyberalien. It is an
+optional dependency only when `CYTEXYR_TRACE=ON`; its notice accompanies the fetched
+package and this manual's `DocData/assets/licenses/CyInsightLib.LICENSE.txt`.
+Preserve it when distributing the profiling runtime. No vendored codec is instrumented.

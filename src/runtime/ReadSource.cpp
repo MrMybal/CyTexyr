@@ -1,4 +1,5 @@
 #include "cytexyr/runtime/ReadSource.h"
+#include "detail/Trace.h"
 
 #include <cstdio>
 #include <cstring>
@@ -7,6 +8,7 @@
 namespace cytexyr {
 
 Status MemoryReadSource::read(std::uint64_t offset, void* dst, std::uint64_t bytes) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MemoryReadSource::read");
     if (offset > m_size || bytes > m_size - offset) {
         return Status(StatusCode::outOfRange, "read past end of memory source");
     }
@@ -14,6 +16,7 @@ Status MemoryReadSource::read(std::uint64_t offset, void* dst, std::uint64_t byt
         std::memcpy(dst, static_cast<const std::uint8_t*>(m_data) + offset,
                     static_cast<std::size_t>(bytes));
     }
+    CYTEXYR_TRACE_ADD(readBytes, bytes);
     return Status::success();
 }
 
@@ -51,6 +54,7 @@ FileReadSource::~FileReadSource() {
 
 Status FileReadSource::open(const std::filesystem::path& path,
                             std::unique_ptr<FileReadSource>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::FileReadSource::open");
     std::FILE* f = nullptr;
 #if defined(_WIN32)
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0) {
@@ -78,6 +82,7 @@ std::uint64_t FileReadSource::size() const noexcept {
 }
 
 Status FileReadSource::read(std::uint64_t offset, void* dst, std::uint64_t bytes) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::FileReadSource::read");
     if (offset > m_impl->size || bytes > m_impl->size - offset) {
         return Status(StatusCode::outOfRange, "read past end of file");
     }
@@ -92,6 +97,7 @@ Status FileReadSource::read(std::uint64_t offset, void* dst, std::uint64_t bytes
         static_cast<std::size_t>(bytes)) {
         return Status(StatusCode::ioError, "short file read");
     }
+    CYTEXYR_TRACE_ADD(readBytes, bytes);
     return Status::success();
 }
 

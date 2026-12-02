@@ -1,4 +1,5 @@
 #include "cytexyr/cook/CytexWriter.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/core/Version.h"
 
@@ -28,6 +29,7 @@ std::uint32_t computeMipTailFirstLevel(std::uint32_t width, std::uint32_t height
 
 Status writeCytex(const Image& image, const CytexWriteOptions& options, std::vector<std::uint8_t>& out,
                   const CytexSvtPayload* svt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeCytex");
     CYTEXYR_RETURN_IF_ERROR(validateImageDesc(image.desc()));
     const ImageDesc& d = image.desc();
     if (d.mipLevels > 0xFFFFu) {
@@ -200,11 +202,13 @@ Status writeCytex(const Image& image, const CytexWriteOptions& options, std::vec
     w.zeros(static_cast<std::size_t>(fileSize - w.size()));
     w.patchU64(48, computeCytexContentHash(w.bytes));
     out = std::move(w.bytes);
+    CYTEXYR_TRACE_VALUE(outputBytes, out.size());
     return Status::success();
 }
 
 Status writeCytexFile(const std::filesystem::path& path, const Image& image, const CytexWriteOptions& options,
                       const CytexSvtPayload* svt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeCytexFile");
     std::vector<std::uint8_t> bytes;
     CYTEXYR_RETURN_IF_ERROR(writeCytex(image, options, bytes, svt));
     return writeFileBytes(path, bytes);

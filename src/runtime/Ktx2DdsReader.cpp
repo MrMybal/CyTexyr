@@ -1,4 +1,5 @@
 #include "cytexyr/runtime/Ktx2DdsReader.h"
+#include "detail/Trace.h"
 
 #include "detail/Binary.h"
 #include "detail/ContainerFormats.h"
@@ -30,6 +31,7 @@ ContainerKind detectContainerKind(const void* prefix, std::uint64_t size) noexce
 namespace {
 
 Status corrupt(const char* what) {
+    CYTEXYR_TRACE_ERROR(what);
     return Status(StatusCode::corruptData, what);
 }
 
@@ -161,6 +163,7 @@ Status layoutSubresources(ContainerInfo& info, bool mipMajorPerLayer, std::uint6
 } // namespace
 
 Status readDdsInfo(IReadSource& source, ContainerInfo& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readDdsInfo");
     std::uint8_t h[4 + kDdsHeaderSize + kDdsDx10Size]{};
     if (source.size() < 4 + kDdsHeaderSize) {
         return corrupt("file too small for DDS header");
@@ -242,6 +245,7 @@ Status readDdsInfo(IReadSource& source, ContainerInfo& out) {
 }
 
 Status readKtx2Info(IReadSource& source, ContainerInfo& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readKtx2Info");
     if (source.size() < kKtx2HeaderSize) {
         return corrupt("file too small for KTX2 header");
     }
@@ -384,6 +388,7 @@ Status readKtx2Info(IReadSource& source, ContainerInfo& out) {
 }
 
 Status readContainerInfo(IReadSource& source, ContainerInfo& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readContainerInfo");
     std::uint8_t prefix[12]{};
     const std::uint64_t n = source.size() < 12 ? source.size() : 12;
     CYTEXYR_RETURN_IF_ERROR(source.read(0, prefix, n));
@@ -400,6 +405,7 @@ Status readContainerInfo(IReadSource& source, ContainerInfo& out) {
 Status readContainerSubresource(IReadSource& source, const ContainerInfo& info,
                                 std::uint32_t layer, std::uint32_t mip,
                                 std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readContainerSubresource");
     if (layer >= info.layers || mip >= info.mipLevels) {
         return Status(StatusCode::outOfRange, "subresource index out of range");
     }

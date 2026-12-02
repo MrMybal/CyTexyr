@@ -1,4 +1,5 @@
 #include "cytexyr/cook/SvtBaker.h"
+#include "detail/Trace.h"
 
 #include <algorithm>
 #include <cstring>
@@ -16,6 +17,7 @@ std::uint32_t svtTiledMipCount(std::uint32_t width, std::uint32_t height, std::u
 }
 
 Status bakeSvtTiles(const Image& chain, PixelFormat format, const SvtBakeSettings& settings, CytexSvtPayload& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::bakeSvtTiles");
     if (chain.format() != PixelFormat::rgba32Float) {
         return Status(StatusCode::invalidArgument, "bakeSvtTiles expects the rgba32Float mip chain");
     }

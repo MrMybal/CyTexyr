@@ -32,6 +32,15 @@ Notes:
 - When redistributing `CyTexyr::ImageIo` / `CyTexyr::Cook` in binary form (tools, editors), include
   the notices from `third_party/licenses/`.
 
+## Optional profiling runtime
+
+With `CYTEXYR_TRACE=ON`, CyTexyr links a common **CyInsightLib 0.1.0** runtime
+(MIT, Copyright (c) 2026 Cyberalien). The private upstream revision is pinned in
+`cmake/Tracing.cmake`; normal builds do not acquire or link it. Preserve its license
+when redistributing the runtime. A fetched package installs the notice to
+`share/CyInsightLib/LICENSE`; a copy also accompanies the manual in
+`Documentation/DocData/assets/licenses/CyInsightLib.LICENSE.txt`.
+
 ## Documentation reader and tooling
 
 The HTML manual uses **CyDoc 0.2.0** (MIT). Its license is distributed in

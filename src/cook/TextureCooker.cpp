@@ -1,4 +1,5 @@
 #include "cytexyr/cook/TextureCooker.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/cook/SvtBaker.h"
 
@@ -77,9 +78,12 @@ ColorSpace defaultOutputColorSpace(TextureUsage usage, ColorSpace source, PixelF
 } // namespace
 
 Status cookTexture(const Image& source, const TexCookSettings& settings, CookedTexture& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::cookTexture");
     if (source.empty()) {
         return Status(StatusCode::invalidArgument, "empty source image");
     }
+    CYTEXYR_TRACE_VALUE(inputTexels, static_cast<std::uint64_t>(source.width()) *
+        source.height() * source.depth() * source.layers());
     const TextureUsage usage = source.usage();
     PixelFormat format = settings.format != PixelFormat::unknown ? settings.format
                                                                  : selectTextureFormat(usage, settings.platform);
@@ -183,6 +187,7 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
 }
 
 Status writeCookedCytex(const CookedTexture& cooked, const TexCookSettings& settings, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeCookedCytex");
     CytexWriteOptions wo;
     wo.mipTailMaxDimension = settings.mipTailMaxDimension;
     wo.compressor = settings.compressor;
@@ -191,12 +196,14 @@ Status writeCookedCytex(const CookedTexture& cooked, const TexCookSettings& sett
 }
 
 Status cookToCytex(const Image& source, const TexCookSettings& settings, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::cookToCytex");
     CookedTexture cooked;
     CYTEXYR_RETURN_IF_ERROR(cookTexture(source, settings, cooked));
     return writeCookedCytex(cooked, settings, out);
 }
 
 Status cookToKtx2(const Image& source, const TexCookSettings& settings, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::cookToKtx2");
     TexCookSettings s = settings;
     s.svtTileSize = 0;
     CookedTexture cooked;

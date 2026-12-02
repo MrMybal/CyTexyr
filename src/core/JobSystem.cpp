@@ -1,4 +1,5 @@
 #include "cytexyr/core/JobSystem.h"
+#include "detail/Trace.h"
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +17,8 @@ thread_local const void* tlsActivePool = nullptr;
 
 void SerialJobSystem::parallelFor(std::uint32_t taskCount,
                                   const std::function<void(std::uint32_t)>& task) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SerialJobSystem::parallelFor");
+    CYTEXYR_TRACE_ADD(tasks, taskCount);
     for (std::uint32_t i = 0; i < taskCount; ++i) {
         task(i);
     }
@@ -40,6 +43,7 @@ struct ThreadPoolJobSystem::Impl {
     std::mutex errorMutex;
 
     void runTasks() {
+        CYTEXYR_TRACE_SCOPE("CyTexyr.Worker.Batch");
         const void* previous = tlsActivePool;
         tlsActivePool = this;
         for (;;) {
@@ -61,6 +65,7 @@ struct ThreadPoolJobSystem::Impl {
     }
 
     void workerLoop() {
+        CYTEXYR_TRACE_THREAD("CyTexyr worker");
         std::uint64_t seen = 0;
         for (;;) {
             {
@@ -110,6 +115,8 @@ std::uint32_t ThreadPoolJobSystem::concurrency() const noexcept {
 
 void ThreadPoolJobSystem::parallelFor(std::uint32_t taskCount,
                                       const std::function<void(std::uint32_t)>& task) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::ThreadPoolJobSystem::parallelFor");
+    CYTEXYR_TRACE_ADD(tasks, taskCount);
     if (taskCount == 0) {
         return;
     }

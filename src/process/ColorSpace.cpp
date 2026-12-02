@@ -1,4 +1,5 @@
 #include "cytexyr/process/ColorSpace.h"
+#include "detail/Trace.h"
 
 #include "simd/SimdDispatch.h"
 
@@ -175,6 +176,7 @@ void convertColorSpacePixels(float* rgba, std::size_t pixels, ColorSpace from, C
 }
 
 Status convertColorSpace(Image& image, ColorSpace target, CpuBackend backend) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::convertColorSpace");
     if (image.format() != PixelFormat::rgba32Float) {
         return Status(StatusCode::invalidArgument, "convertColorSpace requires an rgba32Float image");
     }
@@ -195,6 +197,7 @@ Status convertColorSpace(Image& image, ColorSpace target, CpuBackend backend) {
 }
 
 Status convertToColorSpace(const Image& src, ColorSpace target, Image& out, CpuBackend backend) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::convertToColorSpace");
     Image f;
     CYTEXYR_RETURN_IF_ERROR(toRgba32f(src, f));
     CYTEXYR_RETURN_IF_ERROR(convertColorSpace(f, target, backend));

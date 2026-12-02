@@ -4,7 +4,7 @@ title: CyTexyr
 description: Prepare GPU textures and stream them from your C++ application.
 section: Getting started
 order: 0
-revision: 1
+revision: 2
 ---
 
 ## What CyTexyr does {#purpose}
@@ -29,6 +29,7 @@ uploads data, applies barriers and renders feedback. It includes no graphics API
 | Load textures from files or a pak | [Runtime integration](doc:runtime#read) |
 | Stream a large virtual texture | [Sparse Virtual Texturing](doc:svt#bake) |
 | Find interfaces and error contracts | [Public API](doc:api#modules) |
+| Capture timings and worker activity | [CyInsightLib profiling](doc:tracing#build) |
 
 ## Library layers {#layers}
 
@@ -41,6 +42,8 @@ uploads data, applies barriers and renders feedback. It includes no graphics API
 
 Link only Runtime in a game that consumes cooked textures. Link the umbrella
 target in tools that import and cook source images.
+The optional tracing build adds a shared CyInsightLib runtime; the normal build
+retains the dependencies listed above.
 
 ## Compatibility and scope {#limits}
 

@@ -4,7 +4,7 @@ title: Licences et redistribution
 description: Identifiez la licence du projet et les notices nécessaires selon la couche utilisée.
 section: Référence
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Licence de CyTexyr {#project}
@@ -38,3 +38,10 @@ notices des dépendances dans `Documentation/DocData/` ; préservez le dossier c
 Le générateur CyDoc est un outil de développement distinct et ne dépend pas du
 runtime C++. Node.js sert uniquement à régénérer le manuel. Aucun moteur de média
 optionnel n'est activé dans cet export textuel.
+
+## Profilage optionnel {#tracing}
+
+CyInsightLib 0.1.0 utilise la licence MIT, Copyright (c) 2026 Cyberalien. Cette
+dépendance intervient seulement avec `CYTEXYR_TRACE=ON` ; sa notice accompagne le
+paquet récupéré et le fichier `DocData/assets/licenses/CyInsightLib.LICENSE.txt`
+du manuel. Conservez-la en distribuant le runtime de profilage. Aucun codec vendorié n'est instrumenté.

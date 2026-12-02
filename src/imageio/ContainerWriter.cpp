@@ -1,4 +1,5 @@
 #include "imageio/ContainerWriter.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/runtime/CytexReader.h"
 #include "detail/Binary.h"
@@ -182,6 +183,7 @@ std::uint32_t ktxTypeSize(PixelFormat f) {
 } // namespace
 
 Status writeKtx2(const Image& image, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeKtx2");
     CYTEXYR_RETURN_IF_ERROR(validateImageDesc(image.desc()));
     const ImageDesc& d = image.desc();
     const PixelFormatInfo& info = pixelFormatInfo(d.format);
@@ -246,6 +248,7 @@ Status writeKtx2(const Image& image, std::vector<std::uint8_t>& out) {
 }
 
 Status writeDds(const Image& image, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeDds");
     CYTEXYR_RETURN_IF_ERROR(validateImageDesc(image.desc()));
     const ImageDesc& d = image.desc();
     const PixelFormatInfo& info = pixelFormatInfo(d.format);
@@ -303,6 +306,7 @@ Status writeDds(const Image& image, std::vector<std::uint8_t>& out) {
 }
 
 Status imageFromContainer(IReadSource& source, const ContainerInfo& info, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::imageFromContainer");
     ImageDesc desc;
     desc.dimension = info.dimension;
     desc.format = info.format;
@@ -375,6 +379,7 @@ Status assembleSvtMip(CytexReader& reader, std::uint32_t layer, std::uint32_t mi
 } // namespace
 
 Status imageFromCytex(IReadSource& source, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::imageFromCytex");
     CytexReader reader;
     CYTEXYR_RETURN_IF_ERROR(reader.open(source));
     const TextureAsset& a = reader.asset();

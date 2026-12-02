@@ -18,6 +18,8 @@ option(CYTEXYR_ENABLE_AVX512 "Build optional x64 AVX-512 kernels" ON)
 option(CYTEXYR_ENABLE_SVE "Build optional ARM64 Linux/Android scalable SVE kernels" ON)
 option(CYTEXYR_ENABLE_ASTC "Build the optional ASTC encoder backend (vendored astc-encoder, Apache-2.0)" OFF)
 option(CYTEXYR_SANITIZE_ADDRESS "Enable AddressSanitizer/UBSan for validation builds" OFF)
+option(CYTEXYR_TRACE "Instrument CyTexyr with the shared CyInsightLib runtime" OFF)
+include(cmake/Tracing.cmake)
 
 function(cytexyr_apply_strict_warnings target_name)
     if(MSVC)
@@ -47,6 +49,7 @@ function(cytexyr_common_properties target_name export_name)
         POSITION_INDEPENDENT_CODE ON
     )
     target_compile_features(${target_name} PUBLIC cxx_std_20)
+    cytexyr_instrument(${target_name})
 endfunction()
 
 # Vendored third-party sources are compiled quietly with their own options; they never leak
@@ -174,9 +177,12 @@ cytexyr_apply_sanitizer(CyTexyrCook)
 if(CYTEXYR_BUILD_CLI)
     add_executable(cytexyr_cli cli/main.cpp)
     target_link_libraries(cytexyr_cli PRIVATE CyTexyrCook)
+    target_include_directories(cytexyr_cli PRIVATE src)
+    cytexyr_instrument(cytexyr_cli)
     cytexyr_apply_strict_warnings(cytexyr_cli)
     cytexyr_apply_sanitizer(cytexyr_cli)
     install(TARGETS cytexyr_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    cytexyr_deploy_trace_runtime(cytexyr_cli)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -231,6 +237,12 @@ install(DIRECTORY Documentation/ DESTINATION ${CMAKE_INSTALL_DATADIR}/CyTexyr/Do
 # ---------------------------------------------------------------------------
 if(CYTEXYR_BUILD_TESTS)
     enable_testing()
+    add_executable(cytexyr_trace_disabled tests/TraceDisabled.cpp)
+    target_compile_features(cytexyr_trace_disabled PRIVATE cxx_std_20)
+    target_include_directories(cytexyr_trace_disabled PRIVATE src)
+    target_compile_definitions(cytexyr_trace_disabled PRIVATE CYTEXYR_TRACE=0)
+    cytexyr_apply_strict_warnings(cytexyr_trace_disabled)
+    add_test(NAME cytexyr_trace_disabled COMMAND cytexyr_trace_disabled)
 
     function(cytexyr_add_test test_name test_source)
         add_executable(${test_name} ${test_source})
@@ -238,6 +250,7 @@ if(CYTEXYR_BUILD_TESTS)
         target_include_directories(${test_name} PRIVATE src tests)
         cytexyr_apply_strict_warnings(${test_name})
         cytexyr_apply_sanitizer(${test_name})
+        cytexyr_deploy_trace_runtime(${test_name})
         add_test(NAME ${test_name} COMMAND ${test_name})
     endfunction()
 
@@ -246,9 +259,14 @@ if(CYTEXYR_BUILD_TESTS)
     cytexyr_add_test(cytexyr_mipmap_toksvig_regression tests/MipmapAndToksvigRegression.cpp)
     cytexyr_add_test(cytexyr_block_encode_quality_regression tests/BlockEncodeQualityRegression.cpp)
     cytexyr_add_test(cytexyr_streaming_svt_regression tests/StreamingAndSvtRegression.cpp)
+    if(CYTEXYR_TRACE)
+        cytexyr_add_test(cytexyr_trace_integration tests/TraceIntegration.cpp)
+        target_link_libraries(cytexyr_trace_integration PRIVATE CyInsightLib::CyInsightLib CyInsightLib::Trace)
+    endif()
     if(CYTEXYR_BUILD_CLI)
         add_test(NAME cytexyr_cli_smoke
-            COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:cytexyr_cli> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_smoke
+            COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:cytexyr_cli> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_smoke -DTRACE=${CYTEXYR_TRACE}
+                    "-DTRACE_READER=$<TARGET_FILE:$<IF:$<BOOL:${CYTEXYR_TRACE}>,cytexyr_trace_integration,cytexyr_trace_disabled>>"
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/CliSmoke.cmake)
     endif()
 endif()
@@ -261,6 +279,7 @@ if(CYTEXYR_BUILD_MEASUREMENTS)
     target_link_libraries(cytexyr_measurements PRIVATE CyTexyr::CyTexyr)
     cytexyr_apply_strict_warnings(cytexyr_measurements)
     cytexyr_apply_sanitizer(cytexyr_measurements)
+    cytexyr_deploy_trace_runtime(cytexyr_measurements)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -276,6 +295,7 @@ if(CYTEXYR_BUILD_EXAMPLES)
         target_link_libraries(cytexyr_example_${ex_name} PRIVATE CyTexyr::CyTexyr)
         cytexyr_apply_strict_warnings(cytexyr_example_${ex_name})
         cytexyr_apply_sanitizer(cytexyr_example_${ex_name})
+        cytexyr_deploy_trace_runtime(cytexyr_example_${ex_name})
         if(CYTEXYR_BUILD_TESTS)
             add_test(NAME cytexyr_example_${ex_name} COMMAND cytexyr_example_${ex_name})
         endif()

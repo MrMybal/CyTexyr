@@ -1,4 +1,5 @@
 #include "cytexyr/process/ChannelPacker.h"
+#include "detail/Trace.h"
 
 #include <array>
 #include <string>
@@ -6,6 +7,7 @@
 namespace cytexyr {
 
 Status packChannels(const ChannelPackDesc& desc, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::packChannels");
     const std::array<const ChannelSource*, 4> sources = {&desc.r, &desc.g, &desc.b, &desc.a};
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -74,6 +76,7 @@ Status packChannels(const ChannelPackDesc& desc, Image& out) {
 
 Status packOrm(const Image* ambientOcclusion, const Image* roughness, const Image* metallic,
                Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::packOrm");
     ChannelPackDesc d;
     d.r = ChannelSource{ambientOcclusion, 0, 1.0f, false};
     d.g = ChannelSource{roughness, 0, 1.0f, false};
@@ -109,6 +112,7 @@ void forEachPixel(Image& image, Fn&& fn) {
 } // namespace
 
 Status swizzleChannels(Image& image, Swizzle r, Swizzle g, Swizzle b, Swizzle a) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::swizzleChannels");
     CYTEXYR_RETURN_IF_ERROR(requireRgba32f(image));
     const Swizzle map[4] = {r, g, b, a};
     forEachPixel(image, [&](float* p) {
@@ -121,6 +125,7 @@ Status swizzleChannels(Image& image, Swizzle r, Swizzle g, Swizzle b, Swizzle a)
 }
 
 Status premultiplyAlpha(Image& image) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::premultiplyAlpha");
     CYTEXYR_RETURN_IF_ERROR(requireRgba32f(image));
     forEachPixel(image, [](float* p) {
         p[0] *= p[3];
@@ -131,6 +136,7 @@ Status premultiplyAlpha(Image& image) {
 }
 
 Status unpremultiplyAlpha(Image& image) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::unpremultiplyAlpha");
     CYTEXYR_RETURN_IF_ERROR(requireRgba32f(image));
     forEachPixel(image, [](float* p) {
         if (p[3] > 0.0f) {

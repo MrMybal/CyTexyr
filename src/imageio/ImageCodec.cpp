@@ -1,4 +1,5 @@
 #include "cytexyr/imageio/ImageCodec.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/core/Half.h"
 #include "cytexyr/runtime/CytexReader.h"
@@ -115,6 +116,7 @@ ImageFileFormat detectImageFileFormat(std::span<const std::uint8_t> b) noexcept 
 }
 
 Status readFileBytes(const std::filesystem::path& path, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readFileBytes");
     std::unique_ptr<FileReadSource> src;
     CYTEXYR_RETURN_IF_ERROR(FileReadSource::open(path, src));
     out.resize(static_cast<std::size_t>(src->size()));
@@ -122,6 +124,7 @@ Status readFileBytes(const std::filesystem::path& path, std::vector<std::uint8_t
 }
 
 Status writeFileBytes(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::writeFileBytes");
     std::FILE* f = nullptr;
 #if defined(_WIN32)
     if (_wfopen_s(&f, path.c_str(), L"wb") != 0) {
@@ -138,6 +141,7 @@ Status writeFileBytes(const std::filesystem::path& path, std::span<const std::ui
     if (!ok || !closed) {
         return Status(StatusCode::ioError, "short write: " + path.string());
     }
+    CYTEXYR_TRACE_ADD(writtenBytes, bytes.size());
     return Status::success();
 }
 
@@ -386,6 +390,7 @@ Status saveWithStb(const Image& image, ImageFileFormat format, std::vector<std::
 
 Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
                            const ImageLoadOptions& opt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::loadImageFromMemory");
     ImageFileFormat format = opt.format;
     if (format == ImageFileFormat::automatic) {
         format = detectImageFileFormat(bytes);
@@ -430,6 +435,7 @@ Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
 }
 
 Status loadImage(const std::filesystem::path& path, Image& out, const ImageLoadOptions& opt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::loadImage");
     std::vector<std::uint8_t> bytes;
     CYTEXYR_RETURN_IF_ERROR(readFileBytes(path, bytes));
     ImageLoadOptions o = opt;
@@ -444,6 +450,7 @@ Status loadImage(const std::filesystem::path& path, Image& out, const ImageLoadO
 
 Status saveImageToMemory(const Image& image, ImageFileFormat format, std::vector<std::uint8_t>& out,
                          const ImageSaveOptions& opt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::saveImageToMemory");
     if (image.empty()) {
         return Status(StatusCode::invalidArgument, "cannot save an empty image");
     }
@@ -482,6 +489,7 @@ Status saveImageToMemory(const Image& image, ImageFileFormat format, std::vector
 }
 
 Status saveImage(const std::filesystem::path& path, const Image& image, const ImageSaveOptions& opt) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::saveImage");
     ImageFileFormat format = opt.format;
     if (format == ImageFileFormat::automatic) {
         format = imageFileFormatFromPath(path);

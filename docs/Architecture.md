@@ -18,6 +18,11 @@ it produces and consumes CPU bytes that are ready to upload.
 A shipping game links only `CyTexyr::Runtime`: it reads cooked `.cytex` / KTX2 / DDS files and
 plans residency, with zero third-party code.
 
+`CYTEXYR_TRACE=ON` optionally links one shared CyInsightLib runtime to the three
+library layers and CLI. Its macros occur only in CyTexyr implementation files;
+the libraries leave session ownership to the host application. The default OFF
+build has no CyInsightLib dependency. See the [profiling guide](../Documentation/Documentation.html#/en/tracing).
+
 ## Data flow
 
 ```text

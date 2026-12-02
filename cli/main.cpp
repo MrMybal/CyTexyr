@@ -1,6 +1,10 @@
 // cytexyr_cli: cook, inspect, pack-orm, hdri-to-cubemap, export-png, psnr (+ synth for demos).
 
 #include "cytexyr/CyTexyr.h"
+#include "detail/Trace.h"
+#if defined(CYTEXYR_TRACE) && CYTEXYR_TRACE
+#include <CyInsightLib/CyInsight.hpp>
+#endif
 
 #include <cmath>
 #include <cstdio>
@@ -35,10 +39,12 @@ int usage() {
         "  synth <out> [--kind gradient|normal|hdr|foliage] [--size N]\n"
         "  version\n",
         versionString());
+    std::printf("\nCommon option: --trace <capture.cytrace> (requires CYTEXYR_TRACE=ON)\n");
     return 1;
 }
 
 int fail(const Status& s, const char* what) {
+    CYTEXYR_TRACE_ERROR(s.message().c_str());
     std::fprintf(stderr, "error: %s: %s (%s)\n", what, s.message().c_str(), statusCodeName(s.code()));
     return 2;
 }
@@ -480,12 +486,7 @@ int cmdSynth(const Args& a) {
 
 } // namespace
 
-int main(int argc, char** argv) {
-    if (argc < 2) {
-        return usage();
-    }
-    const std::string cmd = argv[1];
-    const Args args = parseArgs(argc, argv, 2);
+int runCommand(const std::string& cmd, const Args& args) {
     if (cmd == "cook") {
         return cmdCook(args);
     }
@@ -513,4 +514,65 @@ int main(int argc, char** argv) {
         return 0;
     }
     return usage();
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        return usage();
+    }
+    // Validate the common option before the permissive command-specific parser.
+    bool traceRequested = false;
+    for (int i = 2; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--trace") == 0) {
+            if (traceRequested || i + 1 >= argc || argv[i + 1][0] == '\0' ||
+                std::strncmp(argv[i + 1], "--", 2) == 0) {
+                std::fprintf(stderr, "error: --trace requires one capture path\n");
+                return 2;
+            }
+            traceRequested = true;
+            ++i;
+        }
+    }
+    const Args args = parseArgs(argc, argv, 2);
+#if defined(CYTEXYR_TRACE) && CYTEXYR_TRACE
+    cyi::Session session;
+    bool tracing = false;
+    if (traceRequested) {
+        cyi::Config config;
+        config.file = args.get("--trace");
+        config.max_threads = 128;
+        config.events_per_thread = 8192;
+        std::string error;
+        tracing = session.Start(config, error);
+        if (!tracing) {
+            std::fprintf(stderr, "warning: cannot start trace: %s\n", error.c_str());
+        }
+    }
+#else
+    if (traceRequested) {
+        std::fprintf(stderr, "error: tracing requires a build with CYTEXYR_TRACE=ON\n");
+        return 2;
+    }
+#endif
+    int result;
+    {
+        CYTEXYR_TRACE_THREAD("CyTexyr CLI");
+        CYTEXYR_TRACE_SCOPE("CyTexyr.CLI.Command");
+        result = runCommand(argv[1], args);
+        // Workers must exit before the application's session is stopped.
+        gPool.reset();
+    }
+#if defined(CYTEXYR_TRACE) && CYTEXYR_TRACE
+    if (tracing) {
+        session.Stop();
+        const cyi::Snapshot snapshot = session.Read();
+        if (!snapshot.error.empty()) {
+            std::fprintf(stderr, "warning: trace: %s\n", snapshot.error.c_str());
+        }
+        std::fprintf(stderr, "trace: %llu events, %llu dropped\n",
+                     static_cast<unsigned long long>(snapshot.events),
+                     static_cast<unsigned long long>(snapshot.dropped));
+    }
+#endif
+    return result;
 }

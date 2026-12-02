@@ -86,8 +86,14 @@ Options: `CYTEXYR_BUILD_TESTS`, `CYTEXYR_BUILD_CLI` (ON), `CYTEXYR_BUILD_EXAMPLE
 `CYTEXYR_BUILD_MEASUREMENTS`, `CYTEXYR_ENABLE_SIMD` (ON), `CYTEXYR_ENABLE_AVX512` (ON),
 `CYTEXYR_ENABLE_SVE` (ON), `CYTEXYR_ENABLE_ASTC` (OFF, Apache-2.0 astc-encoder),
 `CYTEXYR_SANITIZE_ADDRESS` (OFF). Helpers: `scripts/build.py`, `scripts/validate.py`,
-`scripts/verify_simd.py`, `scripts/build_android.py`. All dependencies are vendored in
-`third_party/` (SHA-256 pinned in `third_party/manifest.json`): configuring never downloads.
+`scripts/verify_simd.py`, `scripts/build_android.py`. Image/encoder dependencies are vendored
+in `third_party/` (SHA-256 pinned in `third_party/manifest.json`); the default build downloads nothing.
+
+Optional profiling: configure with `-DCYTEXYR_TRACE=ON`, then run
+`cytexyr_cli cook input.png output.cytex --trace capture.cytrace`. This reuses a common
+CyInsightLib package/target or fetches its pinned revision from the private repository.
+The application owns the session; only CyTexyr code is instrumented. OFF removes the runtime
+dependency. See [profiling](Documentation/Documentation.html#/en/tracing).
 
 For portable builds, install from `build/portable-tests`. CMake installs libraries, headers,
 CLI, shaders, notices and the complete HTML manual when present. Detailed build instructions
@@ -150,6 +156,7 @@ not a replacement for the complete license texts.
 | [bcdec](https://github.com/iOrange/bcdec) | [MIT or Unlicense](third_party/licenses/bcdec.LICENSE.txt) | Cook: block decoding |
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | [Apache-2.0](third_party/licenses/astcenc.LICENSE.txt) | Cook: optional ASTC |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | HTML manual; generator is a documentation build tool |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) (private) | [MIT](Documentation/DocData/assets/licenses/CyInsightLib.LICENSE.txt) | Optional shared profiling runtime, only with `CYTEXYR_TRACE=ON` |
 
 ## References
 

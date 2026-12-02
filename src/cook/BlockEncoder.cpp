@@ -1,4 +1,5 @@
 #include "cytexyr/cook/BlockEncoder.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/core/Half.h"
 #include "simd/SimdDispatch.h"
@@ -175,6 +176,7 @@ bool canEncodeFormat(PixelFormat format) noexcept {
 
 Status encodeSurface(const float* rgba, std::uint32_t width, std::uint32_t height, PixelFormat format,
                      const BlockEncodeSettings& settings, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::encodeSurface");
     if (rgba == nullptr || width == 0 || height == 0) {
         return Status(StatusCode::invalidArgument, "empty surface");
     }
@@ -266,6 +268,7 @@ Status encodeSurface(const float* rgba, std::uint32_t width, std::uint32_t heigh
 
 Status decodeSurface(const std::uint8_t* blocks, std::size_t blockBytes, std::uint32_t width,
                      std::uint32_t height, PixelFormat format, std::vector<float>& rgbaOut) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::decodeSurface");
     const PixelFormatInfo& info = pixelFormatInfo(format);
     if (!info.compressed) {
         return Status(StatusCode::invalidArgument, "decodeSurface expects a block format");
@@ -359,6 +362,7 @@ Status decodeSurface(const std::uint8_t* blocks, std::size_t blockBytes, std::ui
 }
 
 Status encodeImage(const Image& source, PixelFormat format, const BlockEncodeSettings& settings, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::encodeImage");
     if (source.format() != PixelFormat::rgba32Float) {
         return Status(StatusCode::invalidArgument, "encodeImage expects an rgba32Float source");
     }
@@ -384,6 +388,7 @@ Status encodeImage(const Image& source, PixelFormat format, const BlockEncodeSet
 }
 
 Status decodeImage(const Image& source, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::decodeImage");
     if (!isCompressedFormat(source.format())) {
         return toRgba32f(source, out);
     }

@@ -1,4 +1,5 @@
 #include "cytexyr/process/CubemapTools.h"
+#include "detail/Trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -145,6 +146,7 @@ bool isCube(const Image& image) noexcept {
 
 Status equirectToCubemap(const Image& equirect, std::uint32_t faceSize, Image& cube,
                          const CubemapConversionOptions& options) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::equirectToCubemap");
     if (faceSize == 0 || equirect.empty() || isCompressedFormat(equirect.format())) {
         return Status(StatusCode::invalidArgument, "invalid equirect source or face size");
     }
@@ -204,6 +206,7 @@ Status equirectToCubemap(const Image& equirect, std::uint32_t faceSize, Image& c
 
 Status cubemapToEquirect(const Image& cube, std::uint32_t width, std::uint32_t height,
                          Image& equirect, const CubemapConversionOptions& options) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::cubemapToEquirect");
     if (!isCube(cube) || width == 0 || height == 0 || isCompressedFormat(cube.format())) {
         return Status(StatusCode::invalidArgument, "cubemapToEquirect needs an uncompressed cubemap");
     }
@@ -257,6 +260,7 @@ Status cubemapToEquirect(const Image& cube, std::uint32_t width, std::uint32_t h
 }
 
 Status fixCubemapEdges(Image& cube, std::uint32_t mip) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::fixCubemapEdges");
     if (!isCube(cube) || cube.format() != PixelFormat::rgba32Float || mip >= cube.mipLevels()) {
         return Status(StatusCode::invalidArgument, "fixCubemapEdges needs an rgba32Float cubemap");
     }
@@ -359,6 +363,7 @@ Status fixCubemapEdges(Image& cube, std::uint32_t mip) {
 }
 
 Status fixCubemapEdges(Image& cube) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::fixCubemapEdges");
     for (std::uint32_t mip = 0; mip < cube.mipLevels(); ++mip) {
         CYTEXYR_RETURN_IF_ERROR(fixCubemapEdges(cube, mip));
     }

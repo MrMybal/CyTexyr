@@ -4,7 +4,7 @@ title: CyTexyr
 description: Préparez des textures GPU et chargez-les progressivement dans votre application C++.
 section: Premiers pas
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Rôle de CyTexyr {#purpose}
@@ -31,6 +31,7 @@ applique les barrières et produit le feedback. Aucun en-tête d'API graphique n
 | Charger une texture depuis un fichier ou un pak | [Intégration du runtime](doc:runtime#read) |
 | Charger progressivement une grande texture virtuelle | [Sparse Virtual Texturing](doc:svt#bake) |
 | Retrouver les interfaces et les erreurs | [API publique](doc:api#modules) |
+| Capturer les temps et l'activité des workers | [Profilage CyInsightLib](doc:tracing#build) |
 
 ## Couches de la bibliothèque {#layers}
 
@@ -43,6 +44,8 @@ applique les barrières et produit le feedback. Aucun en-tête d'API graphique n
 
 Liez seulement Runtime dans un jeu qui consomme des textures préparées. Utilisez
 la cible complète dans les outils qui importent et préparent les images sources.
+Le suivi optionnel ajoute un runtime CyInsightLib partagé ; le build normal
+conserve les dépendances indiquées ci-dessus.
 
 ## Compatibilité et périmètre {#limits}
 

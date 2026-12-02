@@ -1,4 +1,5 @@
 #include "cytexyr/runtime/SvtPageTable.h"
+#include "detail/Trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@ constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 }
 
 Status SvtPageTable::init(const TextureAsset& asset, const SvtPageTableConfig& config) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::init");
     if (!asset.isSvt() || asset.svtTiledMipCount() == 0) {
         return Status(StatusCode::invalidArgument, "asset has no SVT tiles");
     }
@@ -118,6 +120,7 @@ void SvtPageTable::requestTile(std::uint32_t mip, std::uint32_t tileX, std::uint
 }
 
 void SvtPageTable::addFeedback(std::span<const std::uint32_t> words) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::addFeedback");
     for (std::uint32_t w : words) {
         if (w == CYTEXYR_SVT_FEEDBACK_EMPTY || gpu::svtFeedbackTextureSlot(w) != (m_config.textureSlot & 0xFu)) {
             continue;
@@ -127,6 +130,7 @@ void SvtPageTable::addFeedback(std::span<const std::uint32_t> words) {
 }
 
 void SvtPageTable::addFeedback(std::span<const gpu::GpuSvtFeedbackEntry> entries) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::addFeedback");
     for (const gpu::GpuSvtFeedbackEntry& e : entries) {
         if (e.textureId != m_config.textureSlot) {
             continue;
@@ -136,6 +140,7 @@ void SvtPageTable::addFeedback(std::span<const gpu::GpuSvtFeedbackEntry> entries
 }
 
 void SvtPageTable::update(std::vector<SvtTileRequest>& requests) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::update");
     requests.clear();
     // Wanted, absent tiles of this frame, coarsest mip first, then row-major.
     for (std::uint32_t m = static_cast<std::uint32_t>(m_mipInfos.size()); m-- > 0;) {
@@ -192,12 +197,14 @@ void SvtPageTable::update(std::vector<SvtTileRequest>& requests) {
                 r.offset = m_tileOffset[node];
                 r.storedSize = m_tileStored[node];
                 requests.push_back(r);
+                CYTEXYR_TRACE_ADD(tileRequests, 1);
             }
         }
     }
 }
 
 void SvtPageTable::onTileLoaded(const SvtTileRequest& r) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::onTileLoaded");
     if (r.mip >= m_mipInfos.size()) {
         return;
     }
@@ -213,6 +220,7 @@ void SvtPageTable::onTileLoaded(const SvtTileRequest& r) {
 }
 
 void SvtPageTable::onTileLoadFailed(const SvtTileRequest& r) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::onTileLoadFailed");
     if (r.mip >= m_mipInfos.size()) {
         return;
     }
@@ -233,6 +241,7 @@ void SvtPageTable::ensureEntries() const noexcept {
 }
 
 void SvtPageTable::rebuildEntries() const noexcept {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::rebuildEntries");
     m_entriesStale = false;
     const std::uint32_t tiled = static_cast<std::uint32_t>(m_mipInfos.size());
     for (std::uint32_t m = tiled; m-- > 0;) {

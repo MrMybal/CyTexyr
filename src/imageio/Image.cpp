@@ -1,4 +1,5 @@
 #include "cytexyr/imageio/Image.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/core/Half.h"
 #include "detail/ContainerFormats.h"
@@ -70,6 +71,7 @@ Image::Image(const ImageDesc& desc) : m_desc(desc) {
 }
 
 Status Image::create(const ImageDesc& desc, Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::Image::create");
     CYTEXYR_RETURN_IF_ERROR(validateImageDesc(desc));
     out = Image(desc);
     return Status::success();
@@ -207,6 +209,7 @@ void encodeTexel(const PixelFormatInfo& info, const float in[4], std::uint8_t* p
 
 Status convertImageFormat(const Image& src, PixelFormat dstFormat, Image& out,
                           ChannelExpand expand) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::convertImageFormat");
     const PixelFormatInfo& si = pixelFormatInfo(src.format());
     const PixelFormatInfo& di = pixelFormatInfo(dstFormat);
     if (si.compressed || di.compressed || !isKnownPixelFormat(dstFormat) ||
@@ -246,6 +249,7 @@ Status convertImageFormat(const Image& src, PixelFormat dstFormat, Image& out,
 }
 
 Status toRgba32f(const Image& src, Image& out, ChannelExpand expand) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::toRgba32f");
     return convertImageFormat(src, PixelFormat::rgba32Float, out, expand);
 }
 

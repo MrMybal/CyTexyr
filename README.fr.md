@@ -88,8 +88,14 @@ Options : `CYTEXYR_BUILD_TESTS`, `CYTEXYR_BUILD_CLI` (ON), `CYTEXYR_BUILD_EXAMPL
 `CYTEXYR_BUILD_MEASUREMENTS`, `CYTEXYR_ENABLE_SIMD` (ON), `CYTEXYR_ENABLE_AVX512` (ON),
 `CYTEXYR_ENABLE_SVE` (ON), `CYTEXYR_ENABLE_ASTC` (OFF, astc-encoder Apache-2.0),
 `CYTEXYR_SANITIZE_ADDRESS` (OFF). Scripts : `scripts/build.py`, `scripts/validate.py`,
-`scripts/verify_simd.py`, `scripts/build_android.py`. Toutes les dépendances sont vendored dans
-`third_party/` (SHA-256 dans `third_party/manifest.json`) : le configure ne télécharge rien.
+`scripts/verify_simd.py`, `scripts/build_android.py`. Les dépendances d'images/encodeurs sont
+vendoriées dans `third_party/` (SHA-256 dans `third_party/manifest.json`) ; le build par défaut ne télécharge rien.
+
+Profilage optionnel : configurez avec `-DCYTEXYR_TRACE=ON`, puis lancez
+`cytexyr_cli cook input.png output.cytex --trace capture.cytrace`. Le build réutilise une cible
+ou un paquet CyInsightLib commun, sinon récupère sa révision épinglée depuis le dépôt privé.
+L'application possède la session ; seul CyTexyr est instrumenté. OFF retire la dépendance au
+runtime. Consultez le [profilage](Documentation/Documentation.html#/fr/tracing).
 
 Pour les builds portables, installez depuis `build/portable-tests`. CMake installe les
 bibliothèques, en-têtes, CLI, shaders, notices et le manuel HTML complet lorsqu'il est présent.
@@ -152,6 +158,7 @@ est un index et ne remplace pas les textes complets des licences.
 | [bcdec](https://github.com/iOrange/bcdec) | [MIT ou Unlicense](third_party/licenses/bcdec.LICENSE.txt) | Cook : décodage de blocs |
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | [Apache-2.0](third_party/licenses/astcenc.LICENSE.txt) | Cook : ASTC optionnel |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | Manuel HTML ; générateur réservé au build de documentation |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) (privé) | [MIT](Documentation/DocData/assets/licenses/CyInsightLib.LICENSE.txt) | Runtime partagé de profilage optionnel, seulement avec `CYTEXYR_TRACE=ON` |
 
 ## Références
 

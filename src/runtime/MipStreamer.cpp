@@ -1,4 +1,5 @@
 #include "cytexyr/runtime/MipStreamer.h"
+#include "detail/Trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@ namespace cytexyr {
 MipStreamer::MipStreamer(const MipStreamerConfig& config) : m_config(config) {}
 
 StreamHandle MipStreamer::addTexture(const TextureAsset& asset) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::addTexture");
     Texture t;
     t.alive = true;
     t.mipCount = asset.mipCount;
@@ -37,6 +39,7 @@ StreamHandle MipStreamer::addTexture(const TextureAsset& asset) {
 }
 
 void MipStreamer::removeTexture(StreamHandle h) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::removeTexture");
     if (h >= m_textures.size() || !m_textures[h].alive) {
         return;
     }
@@ -76,6 +79,7 @@ void MipStreamer::evictFinest(StreamHandle h, std::vector<MipEviction>& eviction
 }
 
 void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEviction>& evictions) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::update");
     loads.clear();
     evictions.clear();
     // 1. Drop detail that is no longer wanted.
@@ -143,9 +147,12 @@ void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEvic
         m_pendingBytes += need;
         loads.push_back(MipLoadRequest{h, next, need, t.ranges[next]});
     }
+    CYTEXYR_TRACE_ADD(mipRequests, loads.size());
+    CYTEXYR_TRACE_VALUE(residentBytes, m_residentBytes);
 }
 
 void MipStreamer::onMipLoaded(StreamHandle h, std::uint32_t mip) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::onMipLoaded");
     if (h >= m_textures.size() || !m_textures[h].alive || m_textures[h].pendingMip != mip) {
         return;
     }
@@ -159,6 +166,7 @@ void MipStreamer::onMipLoaded(StreamHandle h, std::uint32_t mip) {
 }
 
 void MipStreamer::onMipLoadFailed(StreamHandle h, std::uint32_t mip) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::onMipLoadFailed");
     if (h >= m_textures.size() || !m_textures[h].alive || m_textures[h].pendingMip != mip) {
         return;
     }

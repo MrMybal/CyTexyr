@@ -1,4 +1,5 @@
 #include "cytexyr/process/MipGenerator.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/process/ColorSpace.h"
 #include "cytexyr/process/CubemapTools.h"
@@ -295,6 +296,7 @@ float measureAlphaCoverage(const float* rgba, std::size_t pixels, float cutoff) 
 
 Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, MipFilter filter,
                    MipWrap wrap, Image& out, CpuBackend backend) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::resizeImage");
     if (src.format() != PixelFormat::rgba32Float || width == 0 || height == 0) {
         return Status(StatusCode::invalidArgument, "resizeImage needs an rgba32Float source");
     }
@@ -314,6 +316,7 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
 }
 
 Status generateMipmaps(Image& image, const MipSettings& settings) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::generateMipmaps");
     if (image.format() != PixelFormat::rgba32Float) {
         return Status(StatusCode::invalidArgument, "generateMipmaps requires an rgba32Float image");
     }

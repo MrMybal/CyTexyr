@@ -5,16 +5,16 @@ description: Compilez la bibliothèque C++, installez son paquet CMake et liez u
 section: Premiers pas
 parent: overview
 order: 1
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Prérequis {#requirements}
 
 Utilisez CMake 3.24+, un compilateur C++20 et Python 3 pour les scripts. Les presets
 Windows utilisent Visual Studio 2022 avec les outils C++. Les presets portables
-utilisent Ninja et une chaîne GCC/Clang adaptée. Toutes les dépendances C++ sont
-vendoriées ; la configuration CMake ne télécharge rien. La lecture du manuel HTML
-fourni ne demande pas Node.js.
+utilisent Ninja et une chaîne GCC/Clang adaptée. Les dépendances d'images/encodeurs
+sont vendoriées ; le build par défaut ne télécharge rien. Le [suivi optionnel](doc:tracing#build)
+peut récupérer le dépôt privé CyInsightLib. La lecture du manuel ne demande pas Node.js.
 
 ## Compiler les sources {#build}
 
@@ -50,6 +50,7 @@ python scripts/build.py --tests --examples --config Release --install build/inst
 | `CYTEXYR_ENABLE_AVX512` / `CYTEXYR_ENABLE_SVE` | ON | Autoriser ces backends optionnels sur les cibles adaptées |
 | `CYTEXYR_ENABLE_ASTC` | OFF | Compiler le backend ASTC sous Apache-2.0 |
 | `CYTEXYR_SANITIZE_ADDRESS` | OFF | Activer les outils de détection d'erreurs mémoire du compilateur |
+| `CYTEXYR_TRACE` | OFF | Instrumenter CyTexyr avec un runtime CyInsightLib commun |
 
 Passez `-DOPTION=ON` ou `-DOPTION=OFF` à la configuration. Les presets
 `windows-x64-scalar` et `windows-x64-astc` couvrent deux variantes courantes.

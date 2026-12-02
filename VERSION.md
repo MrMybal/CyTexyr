@@ -1,5 +1,14 @@
 # CyTexyr Version History
 
+## Unreleased
+
+- Optional CyInsightLib profiling with `CYTEXYR_TRACE=ON`, a shared runtime and
+  application-owned sessions. Scopes and metrics cover CyTexyr's processing,
+  encoding, I/O, workers and streaming; vendored code is not instrumented.
+- CLI captures through `--trace <path>`, with worker shutdown before session stop.
+- Instrumented CMake package dependencies and bilingual profiling documentation.
+  The default build retains no profiling runtime dependency.
+
 ## 0.1.0 (2026-11-29)
 
 First release (`.cytex` format 1.0), implemented milestone by milestone (docs/ExecutionPlan.md):

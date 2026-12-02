@@ -1,4 +1,5 @@
 #include "cytexyr/runtime/CytexReader.h"
+#include "detail/Trace.h"
 
 #include "cytexyr/core/Hash.h"
 #include "detail/Binary.h"
@@ -26,6 +27,7 @@ std::uint64_t computeCytexContentHash(std::span<const std::uint8_t> file) noexce
 namespace {
 
 Status corrupt(const char* what) {
+    CYTEXYR_TRACE_ERROR(what);
     return Status(StatusCode::corruptData, what);
 }
 
@@ -36,6 +38,7 @@ bool rangeOk(std::uint64_t offset, std::uint64_t size, std::uint64_t total) noex
 } // namespace
 
 Status readCytexAsset(IReadSource& source, TextureAsset& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::readCytexAsset");
     if (source.size() < kCytexHeaderSize + kCytexLayoutSize) {
         return corrupt("file too small for a .cytex header");
     }
@@ -161,6 +164,7 @@ Status readCytexAsset(IReadSource& source, TextureAsset& out) {
 }
 
 Status CytexReader::open(IReadSource& source, ITileDecompressor* decompressor) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::open");
     TextureAsset asset;
     CYTEXYR_RETURN_IF_ERROR(readCytexAsset(source, asset));
     if (asset.codec != PayloadCodec::storedRaw && (decompressor == nullptr || decompressor->codec() != asset.codec)) {
@@ -180,6 +184,7 @@ Status CytexReader::open(IReadSource& source, ITileDecompressor* decompressor) {
 
 Status CytexReader::readPayload(std::uint64_t offset, std::uint64_t storedSize, std::uint64_t rawSize,
                                 std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::readPayload");
     if (m_source == nullptr) {
         return Status(StatusCode::invalidArgument, "reader not open");
     }
@@ -194,6 +199,7 @@ Status CytexReader::readPayload(std::uint64_t offset, std::uint64_t storedSize, 
 }
 
 Status CytexReader::readMipTail(std::vector<std::uint8_t>& tailBlob) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::readMipTail");
     if (m_source == nullptr) {
         return Status(StatusCode::invalidArgument, "reader not open");
     }
@@ -213,6 +219,7 @@ std::span<const std::uint8_t> CytexReader::tailSubresource(std::span<const std::
 }
 
 Status CytexReader::readMip(std::uint32_t layer, std::uint32_t mip, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::readMip");
     if (layer >= m_asset.layers || mip >= m_asset.mipCount) {
         return Status(StatusCode::outOfRange, "mip / layer out of range");
     }
@@ -224,6 +231,7 @@ Status CytexReader::readMip(std::uint32_t layer, std::uint32_t mip, std::vector<
 }
 
 Status CytexReader::readSvtTile(std::uint32_t tileIndex, std::vector<std::uint8_t>& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::readSvtTile");
     if (tileIndex >= m_asset.tiles.size()) {
         return Status(StatusCode::outOfRange, "SVT tile index out of range");
     }
@@ -256,6 +264,7 @@ std::uint32_t CytexReader::findSvtTile(std::uint32_t mip, std::uint32_t layer, s
 }
 
 Status CytexReader::verifyContentHash() {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::CytexReader::verifyContentHash");
     if (m_source == nullptr) {
         return Status(StatusCode::invalidArgument, "reader not open");
     }

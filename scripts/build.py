@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform CMake build helper for CyTexyr (no network access, no downloads)."""
+"""Cross-platform CMake helper; optional tracing may fetch the private CyInsightLib repository."""
 
 import argparse
 import platform
@@ -51,6 +51,7 @@ def main() -> int:
     parser.add_argument("--scalar", action="store_true", help="CYTEXYR_ENABLE_SIMD=OFF")
     parser.add_argument("--astc", action="store_true", help="CYTEXYR_ENABLE_ASTC=ON (Apache-2.0 astc-encoder)")
     parser.add_argument("--asan", action="store_true", help="CYTEXYR_SANITIZE_ADDRESS=ON")
+    parser.add_argument("--trace", action="store_true", help="CYTEXYR_TRACE=ON (shared CyInsightLib runtime)")
     parser.add_argument("--install", default=None, help="Install prefix after building")
     args = parser.parse_args()
 
@@ -62,6 +63,7 @@ def main() -> int:
         f"-DCYTEXYR_ENABLE_SIMD={'OFF' if args.scalar else 'ON'}",
         f"-DCYTEXYR_ENABLE_ASTC={'ON' if args.astc else 'OFF'}",
         f"-DCYTEXYR_SANITIZE_ADDRESS={'ON' if args.asan else 'OFF'}",
+        f"-DCYTEXYR_TRACE={'ON' if args.trace else 'OFF'}",
     ]
     if args.preset:
         run([cmake, "--preset", args.preset, *flags])
