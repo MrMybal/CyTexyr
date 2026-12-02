@@ -1,0 +1,463 @@
+// Jalon 4: mip streaming (MipTail-only load without touching mip 0, exact single-mip range reads,
+// budgeted MipStreamer), SVT baking (128/256 tiles + 4/8 texel borders, border integrity), SVT
+// `.cytex` I/O and the SvtPageTable (feedback, coarse-first requests, LRU, page entries and the
+// CPU mirror of the shader translation, validated against a simulated physical cache).
+
+#include "cytexyr/CyTexyr.h"
+#include "cytexyr/cook/SvtBaker.h"
+#include "TestHarness.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <random>
+#include <vector>
+
+using namespace cytexyr;
+
+namespace {
+
+Image makeAlbedo(std::uint32_t w, std::uint32_t h, std::uint32_t seed) {
+    ImageDesc d;
+    d.width = w;
+    d.height = h;
+    d.format = PixelFormat::rgba32Float;
+    d.colorSpace = ColorSpace::srgb;
+    d.usage = TextureUsage::albedo;
+    Image img(d);
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> n(-0.04f, 0.04f);
+    for (std::uint32_t y = 0; y < h; ++y) {
+        for (std::uint32_t x = 0; x < w; ++x) {
+            float* p = img.pixelsF() + (static_cast<std::size_t>(y) * w + x) * 4;
+            const float u = static_cast<float>(x) / static_cast<float>(w);
+            const float v = static_cast<float>(y) / static_cast<float>(h);
+            p[0] = std::clamp(0.2f + 0.6f * u + n(rng), 0.0f, 1.0f);
+            p[1] = std::clamp(0.3f + 0.5f * v + n(rng), 0.0f, 1.0f);
+            p[2] = std::clamp(0.5f + 0.4f * std::sin(u * 17.0f + v * 9.0f), 0.0f, 1.0f);
+            p[3] = 1.0f;
+        }
+    }
+    return img;
+}
+
+void testMipTailStreaming() {
+    TexCookSettings s;
+    s.format = PixelFormat::bc1RgbaSrgb;
+    s.quality = EncodeQuality::fast;
+    std::vector<std::uint8_t> file;
+    CYTEXYR_CHECK(cookToCytex(makeAlbedo(2048, 1024, 1), s, file).ok());
+    MemoryReadSource mem(file.data(), file.size());
+    CountingReadSource counting(mem);
+    CytexReader reader;
+    CYTEXYR_CHECK(reader.open(counting).ok());
+    const TextureAsset& a = reader.asset();
+    std::vector<std::uint8_t> tail;
+    CYTEXYR_CHECK(reader.readMipTail(tail).ok());
+    // Header + directory + mip tail: 3 requests, a few KiB, never past the end of the tail.
+    const std::uint64_t mip0Offset = a.mipEntry(0, 0).offset;
+    std::printf("  mip tail load: %llu calls, %llu bytes of %zu (mip 0 starts at %llu)\n",
+                static_cast<unsigned long long>(counting.readCalls()),
+                static_cast<unsigned long long>(counting.bytesRead()), file.size(),
+                static_cast<unsigned long long>(mip0Offset));
+    CYTEXYR_CHECK(counting.readCalls() == 3);
+    CYTEXYR_CHECK(counting.highWaterMark() == a.mipTailOffset + a.mipTailSize);
+    CYTEXYR_CHECK(counting.highWaterMark() <= mip0Offset);
+    CYTEXYR_CHECK(counting.bytesRead() * 50 < file.size());
+    CYTEXYR_CHECK(a.mipTailFirstLevel == 5); // 64x32
+    // One mip = one exact request.
+    for (std::uint32_t m : {0u, 2u, 4u}) {
+        counting.resetCounters();
+        std::vector<std::uint8_t> mip;
+        CYTEXYR_CHECK(reader.readMip(0, m, mip).ok());
+        CYTEXYR_CHECK(counting.readCalls() == 1);
+        CYTEXYR_CHECK(counting.bytesRead() == surfaceByteSize(PixelFormat::bc1RgbaSrgb, 2048u >> m, 1024u >> m));
+    }
+}
+
+void testMipStreamer() {
+    // Three textures with different sizes; budget holds tails + a few detail levels.
+    TexCookSettings s;
+    s.format = PixelFormat::bc1RgbaUnorm;
+    s.quality = EncodeQuality::fast;
+    std::vector<std::vector<std::uint8_t>> files(3);
+    std::vector<TextureAsset> assets(3);
+    const std::uint32_t sizes[3] = {1024, 512, 256};
+    for (int i = 0; i < 3; ++i) {
+        CYTEXYR_CHECK(cookToCytex(makeAlbedo(sizes[i], sizes[i], 10u + static_cast<std::uint32_t>(i)), s, files[i]).ok());
+        MemoryReadSource src(files[i].data(), files[i].size());
+        CYTEXYR_CHECK(readCytexAsset(src, assets[i]).ok());
+    }
+    MipStreamerConfig cfg;
+    cfg.budgetBytes = 768 * 1024; // 768 KiB
+    cfg.maxLoadsPerUpdate = 2;
+    MipStreamer streamer(cfg);
+    StreamHandle h[3];
+    std::uint64_t tails = 0;
+    for (int i = 0; i < 3; ++i) {
+        h[i] = streamer.addTexture(assets[i]);
+        CYTEXYR_CHECK(streamer.residentFirstMip(h[i]) == assets[i].mipTailFirstLevel);
+        for (std::uint32_t m = assets[i].mipTailFirstLevel; m < assets[i].mipCount; ++m) {
+            tails += assets[i].mipEntry(0, m).rawSize;
+        }
+    }
+    CYTEXYR_CHECK(streamer.residentBytes() == tails);
+    CYTEXYR_CHECK_NEAR(MipStreamer::computeDesiredMip(1024, 1024, 256.0f, 256.0f), 2.0, 1e-6);
+    CYTEXYR_CHECK(MipStreamer::computeDesiredMip(1024, 1024, 4096.0f, 4096.0f) == 0.0f);
+
+    streamer.setDesiredMip(h[0], 0.0f, 1.0f);
+    streamer.setDesiredMip(h[1], 0.0f, 2.0f); // most important
+    streamer.setDesiredMip(h[2], 1.4f, 1.0f); // -> mip 1
+    std::vector<MipLoadRequest> loads;
+    std::vector<MipEviction> evictions;
+    std::map<StreamHandle, std::vector<std::uint32_t>> order;
+    bool budgetOk = true;
+    bool rangesOk = true;
+    for (int iter = 0; iter < 64; ++iter) {
+        streamer.update(loads, evictions);
+        budgetOk = budgetOk && streamer.residentBytes() + streamer.pendingBytes() <= cfg.budgetBytes;
+        for (const MipLoadRequest& r : loads) {
+            order[r.texture].push_back(r.mip);
+            const TextureAsset& a = assets[r.texture];
+            rangesOk = rangesOk && r.ranges.size() == 1 && r.ranges[0].offset == a.mipEntry(0, r.mip).offset &&
+                       r.ranges[0].size == a.mipEntry(0, r.mip).storedSize;
+            streamer.onMipLoaded(r.texture, r.mip);
+        }
+        budgetOk = budgetOk && streamer.residentBytes() <= cfg.budgetBytes;
+        if (loads.empty() && evictions.empty()) {
+            break;
+        }
+    }
+    CYTEXYR_CHECK(budgetOk);
+    CYTEXYR_CHECK(rangesOk);
+    // Coarse to fine, one level at a time.
+    for (const auto& [tex, mips] : order) {
+        for (std::size_t i = 1; i < mips.size(); ++i) {
+            CYTEXYR_CHECK(mips[i] + 1 == mips[i - 1]);
+        }
+    }
+    CYTEXYR_CHECK(streamer.residentFirstMip(h[1]) == 0); // high priority got everything
+    CYTEXYR_CHECK(streamer.residentFirstMip(h[2]) == 1);
+    // 1024^2 BC1 full chain (~683 KiB) + the 512^2 chain (~171 KiB) exceed 768 KiB: the
+    // lower-priority texture cannot reach mip 0.
+    CYTEXYR_CHECK(streamer.residentFirstMip(h[0]) >= 1);
+    std::printf("  streamer: resident %llu / %llu bytes, mips: %u %u %u\n",
+                static_cast<unsigned long long>(streamer.residentBytes()),
+                static_cast<unsigned long long>(cfg.budgetBytes), streamer.residentFirstMip(h[0]),
+                streamer.residentFirstMip(h[1]), streamer.residentFirstMip(h[2]));
+
+    // Moving away: detail is released, tails stay.
+    streamer.setDesiredMip(h[1], 20.0f, 2.0f);
+    streamer.update(loads, evictions);
+    CYTEXYR_CHECK(!evictions.empty());
+    CYTEXYR_CHECK(streamer.residentFirstMip(h[1]) == assets[1].mipTailFirstLevel);
+    for (const MipEviction& e : evictions) {
+        CYTEXYR_CHECK(e.mip < assets[e.texture].mipTailFirstLevel);
+    }
+    // Removing all textures returns to zero.
+    for (StreamHandle x : h) {
+        streamer.removeTexture(x);
+    }
+    CYTEXYR_CHECK(streamer.residentBytes() == 0 && streamer.pendingBytes() == 0);
+}
+
+void testSvtBakeAndBorders() {
+    for (std::uint32_t tile : {128u, 256u}) {
+        for (std::uint32_t border : {4u, 8u}) {
+            // Uncompressed RGBA8 tiles make border checks exact.
+            TexCookSettings s;
+            s.format = PixelFormat::rgba8Unorm;
+            s.svtTileSize = tile;
+            s.svtBorder = border;
+            Image src = makeAlbedo(1000, 600, 3); // NPOT, partial edge tiles
+            src.setUsage(TextureUsage::generic);
+            CookedTexture cooked;
+            CYTEXYR_CHECK(cookTexture(src, s, cooked).ok());
+            const CytexSvtPayload& svt = cooked.svt;
+            CYTEXYR_CHECK(svt.tileSize == tile && svt.border == border);
+            CYTEXYR_CHECK(svt.tiledMipCount == svtTiledMipCount(1000, 600, cooked.image.mipLevels(), tile));
+            const std::uint32_t payload = tile + 2 * border;
+            std::size_t expectedTiles = 0;
+            for (std::uint32_t m = 0; m < svt.tiledMipCount; ++m) {
+                expectedTiles += static_cast<std::size_t>(gpu::svtTileCount(mipExtent(1000, m), tile)) *
+                                 gpu::svtTileCount(mipExtent(600, m), tile);
+            }
+            CYTEXYR_CHECK(svt.tiles.size() == expectedTiles);
+            int borderErrors = 0;
+            for (const CytexSvtTileData& t : svt.tiles) {
+                CYTEXYR_CHECK(t.bytes.size() == static_cast<std::size_t>(payload) * payload * 4);
+                const Extent3D e = cooked.image.mipExtent(t.mip);
+                const std::uint8_t* mip = cooked.image.data(0, t.mip).data();
+                for (std::uint32_t py = 0; py < payload; ++py) {
+                    for (std::uint32_t px = 0; px < payload; ++px) {
+                        const long long vx = static_cast<long long>(t.tileX) * tile + px - border;
+                        const long long vy = static_cast<long long>(t.tileY) * tile + py - border;
+                        const auto sx = static_cast<std::uint32_t>(std::clamp<long long>(vx, 0, e.width - 1));
+                        const auto sy = static_cast<std::uint32_t>(std::clamp<long long>(vy, 0, e.height - 1));
+                        if (std::memcmp(t.bytes.data() + (static_cast<std::size_t>(py) * payload + px) * 4,
+                                        mip + (static_cast<std::size_t>(sy) * e.width + sx) * 4, 4) != 0) {
+                            ++borderErrors;
+                        }
+                    }
+                }
+            }
+            CYTEXYR_CHECK(borderErrors == 0);
+            // Neighboring tiles agree on the shared seam: the right border of tile x is the left
+            // interior of tile x+1 (anisotropic filtering never sees a discontinuity).
+            int seamErrors = 0;
+            for (const CytexSvtTileData& a : svt.tiles) {
+                for (const CytexSvtTileData& b : svt.tiles) {
+                    if (b.mip != a.mip || b.tileY != a.tileY || b.tileX != a.tileX + 1) {
+                        continue;
+                    }
+                    for (std::uint32_t y = 0; y < payload; ++y) {
+                        for (std::uint32_t k = 0; k < border; ++k) {
+                            const std::uint8_t* pa = a.bytes.data() + (static_cast<std::size_t>(y) * payload + border + tile + k) * 4;
+                            const std::uint8_t* pb = b.bytes.data() + (static_cast<std::size_t>(y) * payload + border + k) * 4;
+                            if (std::memcmp(pa, pb, 4) != 0) {
+                                ++seamErrors;
+                            }
+                        }
+                    }
+                }
+            }
+            CYTEXYR_CHECK(seamErrors == 0);
+        }
+    }
+    // Wrap mode borders come from the opposite edge.
+    ImageDesc d;
+    d.width = d.height = 512;
+    d.format = PixelFormat::rgba32Float;
+    d.colorSpace = ColorSpace::data;
+    d.usage = TextureUsage::generic;
+    Image chain = makeAlbedo(512, 512, 8);
+    chain.setColorSpace(ColorSpace::data);
+    CYTEXYR_CHECK(generateMipmaps(chain).ok());
+    SvtBakeSettings ws;
+    ws.wrapBorders = true;
+    CytexSvtPayload wrapped;
+    CYTEXYR_CHECK(bakeSvtTiles(chain, PixelFormat::rgba32Float, ws, wrapped).ok());
+    const CytexSvtTileData& first = wrapped.tiles[0];
+    const std::uint32_t payload = 136;
+    float texel[4];
+    std::memcpy(texel, first.bytes.data(), 16); // (-4, -4) -> (508, 508)
+    CYTEXYR_CHECK(std::memcmp(texel, chain.pixelsF(0, 0) + (508 * 512 + 508) * 4, 16) == 0);
+    (void)payload;
+    // Invalid parameters.
+    SvtBakeSettings bad;
+    bad.tileSize = 100;
+    CYTEXYR_CHECK(!bakeSvtTiles(chain, PixelFormat::rgba8Unorm, bad, wrapped).ok());
+    bad.tileSize = 128;
+    CYTEXYR_CHECK(bakeSvtTiles(chain, PixelFormat::astc6x6Unorm, bad, wrapped).code() == StatusCode::unsupported);
+}
+
+void testSvtCytex(std::vector<std::uint8_t>& fileOut, CookedTexture& cookedOut) {
+    ThreadPoolJobSystem pool(8);
+    TexCookSettings s;
+    s.format = PixelFormat::bc7Srgb;
+    s.quality = EncodeQuality::fast;
+    s.svtTileSize = 128;
+    s.svtBorder = 4;
+    s.jobs = &pool;
+    CYTEXYR_CHECK(cookTexture(makeAlbedo(1024, 1024, 5), s, cookedOut).ok());
+    CYTEXYR_CHECK(writeCookedCytex(cookedOut, s, fileOut).ok());
+    // Deterministic across thread counts.
+    TexCookSettings serial = s;
+    serial.jobs = nullptr;
+    std::vector<std::uint8_t> serialFile;
+    CYTEXYR_CHECK(cookToCytex(makeAlbedo(1024, 1024, 5), serial, serialFile).ok());
+    CYTEXYR_CHECK(serialFile == fileOut);
+
+    MemoryReadSource mem(fileOut.data(), fileOut.size());
+    CountingReadSource counting(mem);
+    CytexReader reader;
+    CYTEXYR_CHECK(reader.open(counting).ok());
+    const TextureAsset& a = reader.asset();
+    CYTEXYR_CHECK(a.isSvt() && a.svtTileSize == 128 && a.svtBorder == 4 && a.svtTilePayloadSize() == 136);
+    CYTEXYR_CHECK(a.svtTiledMipCount() == 3); // 1024, 512, 256 tiled; <= 128 in the tail
+    CYTEXYR_CHECK(a.tiles.size() == 64 + 16 + 4);
+    CYTEXYR_CHECK((a.mipEntry(0, 0).flags & kCytexEntryTiled) != 0 && a.mipEntry(0, 0).storedSize == 0);
+    CYTEXYR_CHECK(reader.verifyContentHash().ok());
+    const std::uint64_t tileBytes = surfaceByteSize(PixelFormat::bc7Srgb, 136, 136);
+    for (std::uint32_t i = 0; i < a.tiles.size(); ++i) {
+        CYTEXYR_CHECK(a.tiles[i].offset % kCytexPageAlignment == 0);
+        CYTEXYR_CHECK(reader.findSvtTile(a.tiles[i].mip, 0, a.tiles[i].tileX, a.tiles[i].tileY) == i);
+    }
+    CYTEXYR_CHECK(reader.findSvtTile(0, 0, 8, 0) == 0xFFFFFFFFu);
+    counting.resetCounters();
+    std::vector<std::uint8_t> tileData;
+    const std::uint32_t idx = reader.findSvtTile(1, 0, 2, 3);
+    CYTEXYR_CHECK(reader.readSvtTile(idx, tileData).ok());
+    CYTEXYR_CHECK(counting.readCalls() == 1 && counting.bytesRead() == tileBytes);
+    const auto it = std::find_if(cookedOut.svt.tiles.begin(), cookedOut.svt.tiles.end(), [](const CytexSvtTileData& t) {
+        return t.mip == 1 && t.tileX == 2 && t.tileY == 3;
+    });
+    CYTEXYR_CHECK(it != cookedOut.svt.tiles.end() && it->bytes == tileData);
+    std::vector<std::uint8_t> mip0;
+    CYTEXYR_CHECK(reader.readMip(0, 0, mip0).code() == StatusCode::invalidArgument);
+
+    // Re-assembling tiled mips from their interiors reproduces the classic encoding bit for bit
+    // (blocks are 4x4 aligned and independent).
+    Image loaded;
+    CYTEXYR_CHECK(loadImageFromMemory(fileOut, loaded).ok());
+    CYTEXYR_CHECK(loaded.desc() == cookedOut.image.desc());
+    bool same = true;
+    for (std::uint32_t m = 0; m < loaded.mipLevels(); ++m) {
+        same = same && std::memcmp(loaded.data(0, m).data(), cookedOut.image.data(0, m).data(), loaded.data(0, m).size()) == 0;
+    }
+    CYTEXYR_CHECK(same);
+}
+
+void testSvtPageTable() {
+    // Uncompressed SVT so the physical cache can be simulated exactly on the CPU.
+    TexCookSettings s;
+    s.format = PixelFormat::rgba8Unorm;
+    s.svtTileSize = 128;
+    s.svtBorder = 4;
+    Image src = makeAlbedo(1024, 512, 6);
+    src.setUsage(TextureUsage::generic);
+    CookedTexture cooked;
+    CYTEXYR_CHECK(cookTexture(src, s, cooked).ok());
+    std::vector<std::uint8_t> file;
+    CYTEXYR_CHECK(writeCookedCytex(cooked, s, file).ok());
+    MemoryReadSource mem(file.data(), file.size());
+    CytexReader reader;
+    CYTEXYR_CHECK(reader.open(mem).ok());
+    const TextureAsset& a = reader.asset();
+
+    SvtPageTableConfig cfg;
+    cfg.physicalTilesX = 2;
+    cfg.physicalTilesY = 2; // tiny cache: forces LRU
+    cfg.maxRequestsPerUpdate = 8;
+    SvtPageTable pt;
+    CYTEXYR_CHECK(pt.init(a, cfg).ok());
+    const gpu::GpuSvtTextureDesc& desc = pt.gpuDesc();
+    CYTEXYR_CHECK(desc.virtualWidth == 1024 && desc.tiledMipCount == 3 && desc.tilePayloadSize == 136);
+    CYTEXYR_CHECK(desc.physicalWidth == 272 && desc.tailWidth == 128 && desc.tailHeight == 64);
+    CYTEXYR_CHECK(pt.mipInfos().size() == 3 && pt.mipInfos()[0].tilesX == 8 && pt.mipInfos()[0].tilesY == 4);
+    CYTEXYR_CHECK(pt.mipInfos()[2].tilesX == 2 && pt.mipInfos()[2].tilesY == 1);
+    CYTEXYR_CHECK(desc.pageEntryCount == 32 + 8 + 2);
+    for (std::uint32_t e : pt.pageEntries()) {
+        CYTEXYR_CHECK(gpu::svtPageEntryResident(e) == 0); // everything falls back to the tail
+    }
+    std::vector<std::uint32_t> dirty;
+    pt.takeDirtyEntries(dirty);
+
+    // Simulated physical cache (RGBA8).
+    std::vector<std::uint8_t> cache(static_cast<std::size_t>(desc.physicalWidth) * desc.physicalHeight * 4, 0);
+    const auto upload = [&](const SvtTileRequest& r) {
+        std::vector<std::uint8_t> bytes;
+        CYTEXYR_CHECK(reader.readSvtTile(r.tileIndex, bytes).ok());
+        CYTEXYR_CHECK(r.offset == a.tiles[r.tileIndex].offset && r.storedSize == bytes.size());
+        for (std::uint32_t y = 0; y < 136; ++y) {
+            std::memcpy(cache.data() + ((static_cast<std::size_t>(r.slotY) * 136 + y) * desc.physicalWidth + r.slotX * 136) * 4,
+                        bytes.data() + static_cast<std::size_t>(y) * 136 * 4, 136 * 4);
+        }
+        pt.onTileLoaded(r);
+    };
+    // Frame 1: the GPU wants mip 0 tile (5, 2) -> packed feedback words (+ junk).
+    pt.beginFrame();
+    const std::uint32_t words[] = {CYTEXYR_SVT_FEEDBACK_EMPTY, gpu::svtPackFeedback(5, 2, 0, 0),
+                                   gpu::svtPackFeedback(5, 2, 0, 0), gpu::svtPackFeedback(1, 1, 0, 3) /* other slot */};
+    pt.addFeedback(words);
+    std::vector<SvtTileRequest> req;
+    pt.update(req);
+    // Coarse first: mip 2 (2,0)... ancestors of (5,2): mip1 (2,1), mip2 (1,0).
+    CYTEXYR_CHECK(req.size() == 3);
+    CYTEXYR_CHECK(req[0].mip == 2 && req[0].tileX == 1 && req[0].tileY == 0);
+    CYTEXYR_CHECK(req[1].mip == 1 && req[1].tileX == 2 && req[1].tileY == 1);
+    CYTEXYR_CHECK(req[2].mip == 0 && req[2].tileX == 5 && req[2].tileY == 2);
+    // Only the coarse tile arrives this frame: the fine tile is mapped to it.
+    upload(req[0]);
+    {
+        const std::uint32_t e = pt.pageEntries()[pt.mipInfos()[0].entryOffset + 2 * 8 + 5];
+        CYTEXYR_CHECK(gpu::svtPageEntryResident(e) == 1 && gpu::svtPageEntryMip(e) == 2);
+    }
+    upload(req[1]);
+    upload(req[2]);
+    CYTEXYR_CHECK(pt.residentTileCount() == 3 && pt.isResident(0, 5, 2));
+    pt.takeDirtyEntries(dirty);
+    CYTEXYR_CHECK(!dirty.empty() && std::is_sorted(dirty.begin(), dirty.end()));
+
+    // Translation through the simulated cache returns the virtual texel, at every mapped mip.
+    std::mt19937 rng(9);
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    int checked = 0;
+    int mismatches = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const float u = uni(rng);
+        const float v = uni(rng);
+        const std::uint32_t mip = static_cast<std::uint32_t>(rng() % 3);
+        const SvtPageTable::Translation tr = pt.translate(u, v, mip);
+        if (!tr.mapped) {
+            continue;
+        }
+        const Extent3D e = cooked.image.mipExtent(tr.mappedMip);
+        const auto vx = std::min(static_cast<std::uint32_t>(u * static_cast<float>(e.width)), e.width - 1);
+        const auto vy = std::min(static_cast<std::uint32_t>(v * static_cast<float>(e.height)), e.height - 1);
+        const auto px = static_cast<std::uint32_t>(tr.physicalU * static_cast<float>(desc.physicalWidth));
+        const auto py = static_cast<std::uint32_t>(tr.physicalV * static_cast<float>(desc.physicalHeight));
+        const std::uint8_t* virt = cooked.image.data(0, tr.mappedMip).data() + (static_cast<std::size_t>(vy) * e.width + vx) * 4;
+        const std::uint8_t* phys = cache.data() + (static_cast<std::size_t>(py) * desc.physicalWidth + px) * 4;
+        ++checked;
+        if (std::memcmp(virt, phys, 4) != 0) {
+            ++mismatches;
+        }
+    }
+    std::printf("  page table translation: %d samples through the physical cache, %d mismatches\n", checked, mismatches);
+    CYTEXYR_CHECK(checked > 300 && mismatches == 0);
+    CYTEXYR_CHECK(!pt.translate(0.5f, 0.5f, 3).mapped); // tail mip: sampled from the tail texture
+
+    // Frame 2: another region -> cache (4 slots) full: LRU evicts tiles not used this frame.
+    pt.beginFrame();
+    pt.requestTile(0, 0, 0); // needs mip2 (0,0), mip1 (0,0), mip0 (0,0)
+    pt.update(req);
+    CYTEXYR_CHECK(req.size() == 3);
+    for (const SvtTileRequest& r : req) {
+        upload(r);
+    }
+    CYTEXYR_CHECK(pt.evictionCount() == 2);
+    CYTEXYR_CHECK(pt.isResident(0, 0, 0) && pt.residentTileCount() == 4);
+    // Frame 3: everything wanted at once does not fit: tiles used this frame are never evicted.
+    pt.beginFrame();
+    for (std::uint32_t x = 0; x < 8; ++x) {
+        pt.requestTile(0, x, 3);
+    }
+    pt.update(req);
+    CYTEXYR_CHECK(pt.isResident(2, 0, 0)); // wanted this frame -> never evicted
+    std::uint64_t before = pt.evictionCount();
+    for (const SvtTileRequest& r : req) {
+        upload(r);
+    }
+    pt.beginFrame();
+    pt.requestTile(0, 0, 3);
+    pt.update(req);
+    CYTEXYR_CHECK(pt.evictionCount() >= before);
+    // Wide feedback records.
+    pt.beginFrame();
+    const gpu::GpuSvtFeedbackEntry wide[] = {{7, 3, 0, 0}, {1, 1, 0, 9}};
+    pt.addFeedback(std::span<const gpu::GpuSvtFeedbackEntry>(wide));
+    pt.update(req);
+    CYTEXYR_CHECK(!req.empty());
+    // Mip selection from gradients: 1 texel per pixel -> 0, 4 texels per pixel -> 2.
+    CYTEXYR_CHECK_NEAR(pt.computeMipLevel(1.0f / 1024.0f, 0.0f, 0.0f, 1.0f / 512.0f), 0.0, 1e-5);
+    CYTEXYR_CHECK_NEAR(pt.computeMipLevel(4.0f / 1024.0f, 0.0f, 0.0f, 4.0f / 512.0f), 2.0, 1e-5);
+    // Non-SVT assets are rejected.
+    TextureAsset classic;
+    SvtPageTable bad;
+    CYTEXYR_CHECK(!bad.init(classic).ok());
+}
+
+} // namespace
+
+int main() {
+    testMipTailStreaming();
+    testMipStreamer();
+    testSvtBakeAndBorders();
+    std::vector<std::uint8_t> svtFile;
+    CookedTexture svtCooked;
+    testSvtCytex(svtFile, svtCooked);
+    testSvtPageTable();
+    return cytexyr::test::finish("cytexyr_streaming_svt_regression");
+}

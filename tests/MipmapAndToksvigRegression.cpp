@@ -1,0 +1,553 @@
+// Jalon 2: mip generation in strict linear light (Box / Triangle / Kaiser / Lanczos3), normal-map
+// renormalization, Toksvig roughness anti-aliasing, alpha-test coverage preservation, cubemap seams,
+// volumes / arrays, SIMD parity and thread-count determinism.
+
+#include "cytexyr/CyTexyr.h"
+#include "TestHarness.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <random>
+#include <vector>
+
+using namespace cytexyr;
+
+namespace {
+
+const MipFilter kFilters[] = {MipFilter::box, MipFilter::triangle, MipFilter::kaiser, MipFilter::lanczos3};
+const char* filterName(MipFilter f) {
+    switch (f) {
+    case MipFilter::box:
+        return "box";
+    case MipFilter::triangle:
+        return "triangle";
+    case MipFilter::kaiser:
+        return "kaiser";
+    case MipFilter::lanczos3:
+        return "lanczos3";
+    }
+    return "?";
+}
+
+Image makeImage(std::uint32_t w, std::uint32_t h, ColorSpace cs, TextureUsage usage = TextureUsage::generic,
+                TextureDimension dim = TextureDimension::texture2D, std::uint32_t layers = 1,
+                std::uint32_t depth = 1) {
+    ImageDesc d;
+    d.dimension = dim;
+    d.format = PixelFormat::rgba32Float;
+    d.width = w;
+    d.height = h;
+    d.depth = depth;
+    d.layers = layers;
+    d.colorSpace = cs;
+    d.usage = usage;
+    return Image(d);
+}
+
+void fillRandom(Image& img, std::uint32_t seed, float lo = 0.0f, float hi = 1.0f) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> dist(lo, hi);
+    for (std::uint32_t l = 0; l < img.layers(); ++l) {
+        float* p = img.pixelsF(l, 0);
+        const std::size_t n = img.data(l, 0).size() / 4;
+        for (std::size_t i = 0; i < n; ++i) {
+            p[i] = dist(rng);
+        }
+    }
+}
+
+void channelMeans(const Image& img, std::uint32_t layer, std::uint32_t mip, double out[4]) {
+    const float* p = img.pixelsF(layer, mip);
+    const std::size_t n = img.data(layer, mip).size() / 16;
+    double s[4] = {0, 0, 0, 0};
+    for (std::size_t i = 0; i < n; ++i) {
+        for (int c = 0; c < 4; ++c) {
+            s[c] += p[4 * i + static_cast<std::size_t>(c)];
+        }
+    }
+    for (int c = 0; c < 4; ++c) {
+        out[c] = s[c] / static_cast<double>(n);
+    }
+}
+
+bool allFinite(const Image& img) {
+    for (std::uint32_t l = 0; l < img.layers(); ++l) {
+        for (std::uint32_t m = 0; m < img.mipLevels(); ++m) {
+            const float* p = img.pixelsF(l, m);
+            for (std::size_t i = 0; i < img.data(l, m).size() / 4; ++i) {
+                if (!std::isfinite(p[i])) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool sameBytes(const Image& a, const Image& b) {
+    if (!(a.desc() == b.desc())) {
+        return false;
+    }
+    for (std::uint32_t l = 0; l < a.layers(); ++l) {
+        for (std::uint32_t m = 0; m < a.mipLevels(); ++m) {
+            if (std::memcmp(a.data(l, m).data(), b.data(l, m).data(), a.data(l, m).size()) != 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void testKernels() {
+    for (MipFilter f : kFilters) {
+        CYTEXYR_CHECK_NEAR(mipFilterKernel(f, 0.0f), 1.0, 1e-6);
+        CYTEXYR_CHECK(mipFilterKernel(f, mipFilterRadius(f) + 0.01f) == 0.0f);
+    }
+    CYTEXYR_CHECK_NEAR(mipFilterKernel(MipFilter::triangle, 0.25f), 0.75, 1e-6);
+    CYTEXYR_CHECK(mipFilterKernel(MipFilter::kaiser, 1.0f) < 1e-6f); // sinc zero crossing
+    CYTEXYR_CHECK(mipFilterKernel(MipFilter::lanczos3, 1.5f) < 0.0f); // negative lobe
+}
+
+void testMeanConservation() {
+    Image src = makeImage(256, 128, ColorSpace::data);
+    fillRandom(src, 11);
+    for (MipFilter f : kFilters) {
+        for (MipWrap wrap : {MipWrap::wrap, MipWrap::clamp}) {
+            Image img = src;
+            MipSettings s;
+            s.filter = f;
+            s.wrap = wrap;
+            s.clamp = ValueClamp::none;
+            CYTEXYR_CHECK(generateMipmaps(img, s).ok());
+            CYTEXYR_CHECK(img.mipLevels() == 9);
+            CYTEXYR_CHECK(img.mipExtent(8).width == 1 && img.mipExtent(8).height == 1);
+            double m0[4];
+            channelMeans(img, 0, 0, m0);
+            double worst = 0.0;
+            for (std::uint32_t m = 1; m < img.mipLevels(); ++m) {
+                double mm[4];
+                channelMeans(img, 0, m, mm);
+                for (int c = 0; c < 4; ++c) {
+                    worst = std::max(worst, std::fabs(mm[c] - m0[c]) / m0[c]);
+                }
+            }
+            // Wrap mode conserves the mean exactly (up to float rounding); clamp mode only
+            // re-weights the borders.
+            const double tol = wrap == MipWrap::wrap ? 2e-5 : (f == MipFilter::box ? 2e-5 : 2e-2);
+            CYTEXYR_CHECK(worst < tol);
+            if (worst >= tol) {
+                std::fprintf(stderr, "  mean drift %s wrap=%d: %.3e\n", filterName(f), int(wrap), worst);
+            }
+        }
+    }
+    // Box mip is the exact 2x2 average.
+    Image img = src;
+    MipSettings box;
+    box.filter = MipFilter::box;
+    box.maxLevels = 2;
+    CYTEXYR_CHECK(generateMipmaps(img, box).ok());
+    CYTEXYR_CHECK(img.mipLevels() == 2);
+    const float* p0 = img.pixelsF(0, 0);
+    const float expected = (p0[0] + p0[4] + p0[256 * 4] + p0[256 * 4 + 4]) * 0.25f;
+    CYTEXYR_CHECK_NEAR(img.pixelsF(0, 1)[0], expected, 1e-6);
+}
+
+void testLinearLight() {
+    // sRGB-encoded black/white checkerboard: a correct (linear-light) mip is 50% linear grey,
+    // i.e. 0.7354 encoded - never the darkened 0.5 of a gamma-space average.
+    Image img = makeImage(64, 64, ColorSpace::srgb, TextureUsage::albedo);
+    float* p = img.pixelsF();
+    for (std::uint32_t y = 0; y < 64; ++y) {
+        for (std::uint32_t x = 0; x < 64; ++x) {
+            const float v = ((x + y) & 1u) != 0u ? 1.0f : 0.0f;
+            float* q = p + (static_cast<std::size_t>(y) * 64 + x) * 4;
+            q[0] = q[1] = q[2] = v;
+            q[3] = 1.0f;
+        }
+    }
+    for (MipFilter f : kFilters) {
+        Image m = img;
+        MipSettings s;
+        s.filter = f;
+        s.wrap = MipWrap::wrap;
+        CYTEXYR_CHECK(generateMipmaps(m, s).ok());
+        CYTEXYR_CHECK(m.colorSpace() == ColorSpace::srgb);
+        for (std::uint32_t level = 1; level < m.mipLevels(); ++level) {
+            double mean[4];
+            channelMeans(m, 0, level, mean);
+            // Every texel of the mip is ~0.7354 encoded.
+            CYTEXYR_CHECK_NEAR(mean[0], linearToSrgbReference(0.5f), 2e-3);
+            CYTEXYR_CHECK_NEAR(mean[3], 1.0, 1e-6);
+        }
+    }
+    // Mip 0 is untouched.
+    Image m = img;
+    CYTEXYR_CHECK(generateMipmaps(m).ok());
+    CYTEXYR_CHECK(std::memcmp(m.pixelsF(), img.pixelsF(), img.data().size()) == 0);
+}
+
+void testNpotAndRanges() {
+    Image img = makeImage(37, 19, ColorSpace::linear);
+    fillRandom(img, 3);
+    MipSettings s;
+    s.filter = MipFilter::lanczos3;
+    CYTEXYR_CHECK(generateMipmaps(img, s).ok());
+    const std::uint32_t expectW[] = {37, 18, 9, 4, 2, 1};
+    const std::uint32_t expectH[] = {19, 9, 4, 2, 1, 1};
+    CYTEXYR_CHECK(img.mipLevels() == 6);
+    for (std::uint32_t m = 0; m < 6; ++m) {
+        CYTEXYR_CHECK(img.mipExtent(m).width == expectW[m] && img.mipExtent(m).height == expectH[m]);
+    }
+    CYTEXYR_CHECK(allFinite(img));
+    // Automatic clamp: Lanczos ringing never leaves the source range [0, 1).
+    bool inRange = true;
+    for (std::uint32_t m = 1; m < img.mipLevels(); ++m) {
+        for (std::size_t i = 0; i < img.data(0, m).size() / 4; ++i) {
+            const float v = img.pixelsF(0, m)[i];
+            inRange = inRange && v >= 0.0f && v <= 1.0f;
+        }
+    }
+    CYTEXYR_CHECK(inRange);
+    // maxLevels and wrong formats.
+    Image few = makeImage(64, 64, ColorSpace::linear);
+    MipSettings three;
+    three.maxLevels = 3;
+    CYTEXYR_CHECK(generateMipmaps(few, three).ok() && few.mipLevels() == 3);
+    ImageDesc d8;
+    d8.width = d8.height = 8;
+    Image u8(d8);
+    CYTEXYR_CHECK(generateMipmaps(u8).code() == StatusCode::invalidArgument);
+}
+
+void testNormalMaps() {
+    Image nm = makeImage(128, 128, ColorSpace::data, TextureUsage::normalMap);
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    float* p = nm.pixelsF();
+    for (std::size_t i = 0; i < 128 * 128; ++i) {
+        float x = dist(rng) * 0.8f;
+        float y = dist(rng) * 0.8f;
+        float z = std::sqrt(std::max(0.05f, 1.0f - x * x - y * y));
+        const float len = std::sqrt(x * x + y * y + z * z);
+        p[4 * i + 0] = x / len * 0.5f + 0.5f;
+        p[4 * i + 1] = y / len * 0.5f + 0.5f;
+        p[4 * i + 2] = z / len * 0.5f + 0.5f;
+        p[4 * i + 3] = 1.0f;
+    }
+    for (MipFilter f : kFilters) {
+        Image m = nm;
+        MipSettings s;
+        s.filter = f;
+        CYTEXYR_CHECK(generateMipmaps(m, s).ok());
+        double worst = 0.0;
+        for (std::uint32_t level = 1; level < m.mipLevels(); ++level) {
+            const float* q = m.pixelsF(0, level);
+            for (std::size_t i = 0; i < m.data(0, level).size() / 16; ++i) {
+                const double x = q[4 * i] * 2.0 - 1.0;
+                const double y = q[4 * i + 1] * 2.0 - 1.0;
+                const double z = q[4 * i + 2] * 2.0 - 1.0;
+                worst = std::max(worst, std::fabs(std::sqrt(x * x + y * y + z * z) - 1.0));
+            }
+        }
+        CYTEXYR_CHECK(worst < 1e-5);
+        if (worst >= 1e-5) {
+            std::fprintf(stderr, "  normal length error %s: %.3e\n", filterName(f), worst);
+        }
+    }
+}
+
+void testToksvig() {
+    const std::uint32_t n = 64;
+    Image flat = makeImage(n, n, ColorSpace::data, TextureUsage::normalMap);
+    Image bumpy = makeImage(n, n, ColorSpace::data, TextureUsage::normalMap);
+    for (std::uint32_t y = 0; y < n; ++y) {
+        for (std::uint32_t x = 0; x < n; ++x) {
+            float* f = flat.pixelsF() + (static_cast<std::size_t>(y) * n + x) * 4;
+            f[0] = 0.5f;
+            f[1] = 0.5f;
+            f[2] = 1.0f;
+            f[3] = 1.0f;
+            // High-frequency +-45 degree tilts.
+            const float sx = ((x + y) & 1u) != 0u ? 0.70710678f : -0.70710678f;
+            float* b = bumpy.pixelsF() + (static_cast<std::size_t>(y) * n + x) * 4;
+            b[0] = sx * 0.5f + 0.5f;
+            b[1] = 0.5f;
+            b[2] = 0.70710678f * 0.5f + 0.5f;
+            b[3] = 1.0f;
+        }
+    }
+    Image orm = makeImage(n, n, ColorSpace::data, TextureUsage::ormMetallicRoughness);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        orm.pixelsF()[4 * i + 0] = 0.8f;  // AO
+        orm.pixelsF()[4 * i + 1] = 0.3f;  // roughness
+        orm.pixelsF()[4 * i + 2] = 0.25f; // metallic
+        orm.pixelsF()[4 * i + 3] = 1.0f;
+    }
+    MipSettings s;
+    s.filter = MipFilter::kaiser;
+    s.toksvigNormalMap = &flat;
+    s.roughnessChannel = 1;
+    Image ormFlat = orm;
+    CYTEXYR_CHECK(generateMipmaps(ormFlat, s).ok());
+    double flatWorst = 0.0;
+    for (std::uint32_t m = 1; m < ormFlat.mipLevels(); ++m) {
+        double mean[4];
+        channelMeans(ormFlat, 0, m, mean);
+        flatWorst = std::max(flatWorst, std::fabs(mean[1] - 0.3));
+    }
+    CYTEXYR_CHECK(flatWorst < 1e-4);
+
+    s.toksvigNormalMap = &bumpy;
+    Image ormBumpy = orm;
+    CYTEXYR_CHECK(generateMipmaps(ormBumpy, s).ok());
+    double previous = 0.3;
+    bool monotonic = true;
+    for (std::uint32_t m = 1; m < ormBumpy.mipLevels(); ++m) {
+        double mean[4];
+        channelMeans(ormBumpy, 0, m, mean);
+        monotonic = monotonic && mean[1] + 1e-6 >= previous && mean[1] <= 1.0;
+        previous = mean[1];
+        CYTEXYR_CHECK_NEAR(mean[0], 0.8, 1e-5);  // AO untouched by Toksvig
+        CYTEXYR_CHECK_NEAR(mean[2], 0.25, 1e-5); // metallic untouched
+        if (m == 1) {
+            std::printf("  toksvig: roughness 0.30 -> %.3f at mip 1 (normal dispersion r = 0.707)\n", mean[1]);
+            CYTEXYR_CHECK(mean[1] > 0.55);
+        }
+    }
+    CYTEXYR_CHECK(monotonic);
+    // Strength 0 disables the adjustment.
+    s.toksvigStrength = 0.0f;
+    Image ormOff = orm;
+    CYTEXYR_CHECK(generateMipmaps(ormOff, s).ok());
+    double mean[4];
+    channelMeans(ormOff, 0, 1, mean);
+    CYTEXYR_CHECK_NEAR(mean[1], 0.3, 1e-4);
+    // Size mismatch is rejected.
+    Image small = makeImage(32, 32, ColorSpace::data, TextureUsage::normalMap);
+    s.toksvigNormalMap = &small;
+    Image ormBad = orm;
+    CYTEXYR_CHECK(!generateMipmaps(ormBad, s).ok());
+}
+
+void testAlphaCoverage() {
+    // Foliage-like mask: multi-scale value noise thresholded to hard 0/1 alpha (~20% coverage).
+    const std::uint32_t n = 256;
+    Image leaves = makeImage(n, n, ColorSpace::srgb, TextureUsage::albedo);
+    std::mt19937 rng(17);
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    const auto lattice = [&](std::uint32_t cells) {
+        std::vector<float> g(static_cast<std::size_t>(cells + 1) * (cells + 1));
+        for (float& v : g) {
+            v = uni(rng);
+        }
+        return g;
+    };
+    const std::vector<float> coarse = lattice(8);
+    const std::vector<float> medium = lattice(32);
+    const std::vector<float> fine = lattice(128);
+    const auto sample = [&](const std::vector<float>& g, std::uint32_t cells, float u, float v) {
+        const float fx = u * static_cast<float>(cells);
+        const float fy = v * static_cast<float>(cells);
+        const auto x0 = std::min(static_cast<std::uint32_t>(fx), cells - 1);
+        const auto y0 = std::min(static_cast<std::uint32_t>(fy), cells - 1);
+        const float tx = fx - static_cast<float>(x0);
+        const float ty = fy - static_cast<float>(y0);
+        const auto at = [&](std::uint32_t x, std::uint32_t y) { return g[static_cast<std::size_t>(y) * (cells + 1) + x]; };
+        const float a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+        const float b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+        return a + (b - a) * ty;
+    };
+    for (std::uint32_t y = 0; y < n; ++y) {
+        for (std::uint32_t x = 0; x < n; ++x) {
+            float* q = leaves.pixelsF() + (static_cast<std::size_t>(y) * n + x) * 4;
+            q[0] = 0.2f;
+            q[1] = 0.6f;
+            q[2] = 0.1f;
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(n);
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(n);
+            const float noise = 0.5f * sample(coarse, 8, u, v) + 0.3f * sample(medium, 32, u, v) +
+                                0.2f * sample(fine, 128, u, v);
+            q[3] = noise > 0.56f ? 1.0f : 0.0f;
+        }
+    }
+    const float cutoff = 0.5f;
+    const float c0 = measureAlphaCoverage(leaves.pixelsF(), static_cast<std::size_t>(n) * n, cutoff);
+    MipSettings plain;
+    plain.filter = MipFilter::kaiser;
+    Image noFix = leaves;
+    CYTEXYR_CHECK(generateMipmaps(noFix, plain).ok());
+    MipSettings keep = plain;
+    keep.preserveAlphaCoverage = true;
+    keep.alphaCutoff = cutoff;
+    Image fixed = leaves;
+    CYTEXYR_CHECK(generateMipmaps(fixed, keep).ok());
+    double worstPlain = 0.0;
+    double worstFixed = 0.0;
+    for (std::uint32_t m = 1; m < fixed.mipLevels(); ++m) {
+        const Extent3D e = fixed.mipExtent(m);
+        if (e.width < 8) {
+            break;
+        }
+        const std::size_t px = static_cast<std::size_t>(e.width) * e.height;
+        const float cp = measureAlphaCoverage(noFix.pixelsF(0, m), px, cutoff);
+        const float cf = measureAlphaCoverage(fixed.pixelsF(0, m), px, cutoff);
+        worstPlain = std::max(worstPlain, static_cast<double>(std::fabs(cp - c0)));
+        worstFixed = std::max(worstFixed, static_cast<double>(std::fabs(cf - c0)));
+    }
+    std::printf("  alpha coverage %.3f: max drift plain %.3f, preserved %.4f\n", c0, worstPlain, worstFixed);
+    CYTEXYR_CHECK(worstPlain > 0.05);
+    CYTEXYR_CHECK(worstFixed < 0.02);
+}
+
+void checkCubeSeams(const Image& cube, std::uint32_t mip, int& errors) {
+    const std::uint32_t n = cube.mipExtent(mip).width;
+    if (n < 2) {
+        return;
+    }
+    for (std::uint32_t f = 0; f < 6; ++f) {
+        for (std::uint32_t i = 0; i < n; ++i) {
+            CubeFace nf{};
+            float ns = 0;
+            float nt = 0;
+            directionToCubeFace(cubeFaceToDirection(static_cast<CubeFace>(f), 1.0f + 0.25f / n, (i + 0.5f) / n), nf, ns, nt);
+            const auto nx = static_cast<std::uint32_t>(std::clamp(static_cast<int>(ns * n), 0, int(n) - 1));
+            const auto ny = static_cast<std::uint32_t>(std::clamp(static_cast<int>(nt * n), 0, int(n) - 1));
+            const float* a = cube.pixelsF(f, mip) + (static_cast<std::size_t>(i) * n + (n - 1)) * 4;
+            const float* b = cube.pixelsF(static_cast<std::uint32_t>(nf), mip) + (static_cast<std::size_t>(ny) * n + nx) * 4;
+            if (std::memcmp(a, b, 16) != 0) {
+                ++errors;
+            }
+        }
+    }
+}
+
+void testCubemapMips() {
+    Image cube = makeImage(32, 32, ColorSpace::linear, TextureUsage::hdrEnvironment,
+                           TextureDimension::textureCube, 6);
+    fillRandom(cube, 21, 0.0f, 8.0f);
+    MipSettings s;
+    s.filter = MipFilter::kaiser;
+    Image fixed = cube;
+    CYTEXYR_CHECK(generateMipmaps(fixed, s).ok());
+    CYTEXYR_CHECK(fixed.mipLevels() == 6);
+    int errors = 0;
+    for (std::uint32_t m = 1; m < fixed.mipLevels(); ++m) {
+        checkCubeSeams(fixed, m, errors);
+    }
+    CYTEXYR_CHECK(errors == 0);
+    s.cubemapEdgeFix = false;
+    Image raw = cube;
+    CYTEXYR_CHECK(generateMipmaps(raw, s).ok());
+    int rawErrors = 0;
+    checkCubeSeams(raw, 1, rawErrors);
+    CYTEXYR_CHECK(rawErrors > 0); // without the fix, seams do differ
+    // 1x1 mip of a cube: all faces identical after the fix.
+    const std::uint32_t last = fixed.mipLevels() - 1;
+    CYTEXYR_CHECK(std::memcmp(fixed.pixelsF(0, last), fixed.pixelsF(5, last), 16) == 0);
+}
+
+void testVolumesAndArrays() {
+    Image vol = makeImage(16, 8, ColorSpace::data, TextureUsage::lut3D, TextureDimension::texture3D, 1, 4);
+    fillRandom(vol, 8);
+    MipSettings s;
+    s.filter = MipFilter::box;
+    s.clamp = ValueClamp::none;
+    CYTEXYR_CHECK(generateMipmaps(vol, s).ok());
+    CYTEXYR_CHECK(vol.mipLevels() == 5);
+    CYTEXYR_CHECK(vol.mipExtent(1) == (Extent3D{8, 4, 2}));
+    CYTEXYR_CHECK(vol.mipExtent(2) == (Extent3D{4, 2, 1}));
+    CYTEXYR_CHECK(vol.mipExtent(4) == (Extent3D{1, 1, 1}));
+    double m0[4];
+    double m4[4];
+    channelMeans(vol, 0, 0, m0);
+    channelMeans(vol, 0, 4, m4);
+    for (int c = 0; c < 4; ++c) {
+        CYTEXYR_CHECK_NEAR(m4[c], m0[c], 1e-5);
+    }
+
+    Image arr = makeImage(32, 16, ColorSpace::data, TextureUsage::generic, TextureDimension::texture2DArray, 3);
+    fillRandom(arr, 2);
+    float* l1 = arr.pixelsF(1, 0);
+    for (std::size_t i = 0; i < 32 * 16 * 4; ++i) {
+        l1[i] = 0.25f;
+    }
+    CYTEXYR_CHECK(generateMipmaps(arr, MipSettings{}).ok());
+    bool constant = true;
+    for (std::uint32_t m = 0; m < arr.mipLevels(); ++m) {
+        for (std::size_t i = 0; i < arr.data(1, m).size() / 4; ++i) {
+            constant = constant && std::fabs(arr.pixelsF(1, m)[i] - 0.25f) < 1e-6f;
+        }
+    }
+    CYTEXYR_CHECK(constant);
+}
+
+void testDeterminismAndParity() {
+    Image src = makeImage(97, 61, ColorSpace::srgb, TextureUsage::albedo);
+    fillRandom(src, 99);
+    MipSettings s;
+    s.filter = MipFilter::kaiser;
+    s.preserveAlphaCoverage = true;
+    s.backend = CpuBackend::scalar;
+    Image ref = src;
+    CYTEXYR_CHECK(generateMipmaps(ref, s).ok());
+    for (CpuBackend b : {CpuBackend::sse2, CpuBackend::avx2, CpuBackend::avx512, CpuBackend::neon, CpuBackend::sve}) {
+        if (!isBackendAvailable(b)) {
+            continue;
+        }
+        Image img = src;
+        MipSettings sb = s;
+        sb.backend = b;
+        CYTEXYR_CHECK(generateMipmaps(img, sb).ok());
+        const bool same = sameBytes(ref, img);
+        CYTEXYR_CHECK(same);
+        std::printf("  mip chain %s vs scalar: %s\n", backendName(b), same ? "bit-exact" : "DIFFERENT");
+    }
+    ThreadPoolJobSystem pool(8);
+    Image mt = src;
+    MipSettings smt = s;
+    smt.jobs = &pool;
+    CYTEXYR_CHECK(generateMipmaps(mt, smt).ok());
+    CYTEXYR_CHECK(sameBytes(ref, mt));
+}
+
+void testResize() {
+    Image src = makeImage(64, 32, ColorSpace::linear);
+    for (std::size_t i = 0; i < 64 * 32 * 4; ++i) {
+        src.pixelsF()[i] = 0.625f;
+    }
+    Image up;
+    CYTEXYR_CHECK(resizeImage(src, 100, 77, MipFilter::lanczos3, MipWrap::clamp, up).ok());
+    bool constant = true;
+    for (std::size_t i = 0; i < 100 * 77 * 4; ++i) {
+        constant = constant && std::fabs(up.pixelsF()[i] - 0.625f) < 1e-5f;
+    }
+    CYTEXYR_CHECK(constant);
+    fillRandom(src, 4);
+    Image down;
+    CYTEXYR_CHECK(resizeImage(src, 16, 8, MipFilter::box, MipWrap::clamp, down).ok());
+    double sum = 0.0;
+    for (std::uint32_t y = 0; y < 4; ++y) {
+        for (std::uint32_t x = 0; x < 4; ++x) {
+            sum += src.pixelsF()[(y * 64 + x) * 4];
+        }
+    }
+    CYTEXYR_CHECK_NEAR(down.pixelsF()[0], sum / 16.0, 1e-5);
+}
+
+} // namespace
+
+int main() {
+    testKernels();
+    testMeanConservation();
+    testLinearLight();
+    testNpotAndRanges();
+    testNormalMaps();
+    testToksvig();
+    testAlphaCoverage();
+    testCubemapMips();
+    testVolumesAndArrays();
+    testDeterminismAndParity();
+    testResize();
+    return cytexyr::test::finish("cytexyr_mipmap_toksvig_regression");
+}
