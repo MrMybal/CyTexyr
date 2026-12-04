@@ -55,6 +55,8 @@ Capture readCapture(const std::string& file) {
     CYTEXYR_CHECK(summary.events > 0);
     CYTEXYR_CHECK(summary.dropped == 0);
     CYTEXYR_CHECK(summary.oversized == 0);
+    CYTEXYR_CHECK(summary.version_minor >= 1); // CyInsightLib 0.1.1 writes trace format 1.1
+    CYTEXYR_CHECK(summary.scope_errors == 0);  // CyTexyr only uses balanced lexical scopes
     return capture;
 }
 

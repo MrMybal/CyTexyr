@@ -9,7 +9,7 @@ sourceRevision: 2
 
 ## Rôle de CyTexyr {#purpose}
 
-CyTexyr 0.1.0 est une bibliothèque de textures C++20 autonome de l'écosystème
+CyTexyr 0.1.1 est une bibliothèque de textures C++20 autonome de l'écosystème
 Cyngine. Elle charge les images, gère les couleurs, génère les mipmaps, encode
 les blocs GPU et stocke les textures dans le conteneur de streaming `.cytex` 1.0.
 Le runtime lit ces données et planifie la résidence des mips ou des tuiles de
@@ -50,7 +50,7 @@ conserve les dépendances indiquées ci-dessus.
 ## Compatibilité et périmètre {#limits}
 
 Les builds Windows x64 et une compilation croisée Android ARM64 sont documentés
-pour la version 0.1.0. Les presets Linux/macOS sont fournis ; ces plateformes et
+pour la version 0.1.1. Les presets Linux/macOS sont fournis ; ces plateformes et
 l'exécution ARM64 restent à valider sur cible. ARM64EC est refusé à la configuration.
 L'en-tête Slang partagé doit être compilé dans la chaîne de shaders du moteur consommateur.
 

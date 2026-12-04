@@ -1,12 +1,14 @@
 # A host may provide the shared target before adding CyTexyr. No dependency is
 # configured or downloaded in a normal (CYTEXYR_TRACE=OFF) build.
 if(CYTEXYR_TRACE AND NOT TARGET CyInsightLib::CyInsightLib)
-    find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+    # EXACT: CyInsightLib promises no binary compatibility between versions, and every
+    # instrumented module must use the same headers as the shared runtime.
+    find_package(CyInsightLib 0.1.1 EXACT CONFIG QUIET)
     if(NOT TARGET CyInsightLib::CyInsightLib)
         include(FetchContent)
         FetchContent_Declare(CyInsightLib
             GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-            GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+            GIT_TAG bc844721f2c1be0d037cc506be4f7d0d921329a4 # v0.1.1
             GIT_SUBMODULES "")
         function(cytexyr_provide_insight)
             set(BUILD_SHARED_LIBS ON)

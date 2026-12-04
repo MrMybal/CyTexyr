@@ -20,8 +20,8 @@ ctest --test-dir build/trace -C RelWithDebInfo --output-on-failure
 ```
 
 Le build réutilise une cible `CyInsightLib::CyInsightLib` existante, puis cherche
-un paquet CyInsightLib 0.1.0 installé. Sinon il récupère le dépôt privé à la
-révision `fc67532b4e4d4a848820e537b594ccb003ef3895` et compile un seul runtime partagé.
+un paquet CyInsightLib 0.1.1 installé. Sinon il récupère le dépôt privé à la
+révision `bc844721f2c1be0d037cc506be4f7d0d921329a4` et compile un seul runtime partagé.
 Utilisez votre gestionnaire d'identifiants Git habituel, sans identifiants dans
 les URL CMake. Le paquet récupéré s'installe avec CyTexyr pour les consommateurs instrumentés.
 

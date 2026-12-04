@@ -1,6 +1,6 @@
 # Historique de CyTexyr
 
-## À paraître
+## 0.1.1 (2026-12-04)
 
 - Profilage CyInsightLib optionnel avec `CYTEXYR_TRACE=ON`, runtime partagé et
   sessions possédées par l'application. Les portées et mesures couvrent traitement,
@@ -8,6 +8,8 @@
 - Captures CLI avec `--trace <chemin>`, en rejoignant les workers avant l'arrêt de session.
 - Dépendances du paquet CMake instrumenté et documentation bilingue du profilage.
   Le build par défaut reste sans dépendance au runtime de profilage.
+- Le suivi épingle CyInsightLib 0.1.1 (`v0.1.1`, format de trace 1.1, version exacte car
+  l'ABI du runtime n'est pas garantie d'une version à l'autre).
 
 ## 0.1.0 (2026-11-29)
 

@@ -9,7 +9,7 @@ revision: 2
 
 ## What CyTexyr does {#purpose}
 
-CyTexyr 0.1.0 is a standalone C++20 texture library in the Cyngine ecosystem.
+CyTexyr 0.1.1 is a standalone C++20 texture library in the Cyngine ecosystem.
 It loads images, manages color, generates mipmaps, encodes GPU blocks and stores
 textures in the `.cytex` 1.0 streaming container. The runtime reads cooked data
 and schedules mip or Sparse Virtual Texturing (SVT) residency.
@@ -47,7 +47,7 @@ retains the dependencies listed above.
 
 ## Compatibility and scope {#limits}
 
-Windows x64 builds and an Android ARM64 cross-build are documented for 0.1.0.
+Windows x64 builds and an Android ARM64 cross-build are documented for 0.1.1.
 Linux/macOS presets are supplied; those platforms and execution on ARM64 still
 need target validation. ARM64EC is rejected at configure time. The shared Slang
 header needs compilation in the consuming renderer's shader pipeline.

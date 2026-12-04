@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyTexyr VERSION 0.1.0 LANGUAGES C CXX)
+project(CyTexyr VERSION 0.1.1 LANGUAGES C CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC needs a separate CyTexyr ABI/dispatch implementation")

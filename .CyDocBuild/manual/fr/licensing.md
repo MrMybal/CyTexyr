@@ -41,7 +41,7 @@ optionnel n'est activé dans cet export textuel.
 
 ## Profilage optionnel {#tracing}
 
-CyInsightLib 0.1.0 utilise la licence MIT, Copyright (c) 2026 Cyberalien. Cette
+CyInsightLib 0.1.1 utilise la licence MIT, Copyright (c) 2026 Cyberalien. Cette
 dépendance intervient seulement avec `CYTEXYR_TRACE=ON` ; sa notice accompagne le
 paquet récupéré et le fichier `DocData/assets/licenses/CyInsightLib.LICENSE.txt`
 du manuel. Conservez-la en distribuant le runtime de profilage. Aucun codec vendorié n'est instrumenté.

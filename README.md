@@ -13,7 +13,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.1.0</strong></a><br>Source distribution</p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.1.1</strong></a><br>Source distribution</p>
       <p><sub>Windows x64<br>Android ARM64 cross-build</sub></p>
     </td>
   </tr>
@@ -28,7 +28,7 @@ Metal or GL headers): CyTexyr produces and consumes upload-ready bytes. It serve
 developers, asset tools, material editors and image viewers. The host renderer creates
 GPU resources, uploads data and renders feedback.
 
-> **0.1.0 · Source distribution**
+> **0.1.1 · Source distribution**
 >
 > The `.cytex` format is version 1.0. Read the [version notes and limitations](VERSION.md)
 > and report reproducible problems in the [issue tracker](https://github.com/MrMybal/CyTexyr/issues).
@@ -133,7 +133,7 @@ cytexyr_cli inspect terrain.cytex
 
 ## Status
 
-Version 0.1.0 (`.cytex` 1.0). Validated on Windows x64 (MSVC 19.44, Release and Debug, scalar and
+Version 0.1.1 (`.cytex` 1.0). Validated on Windows x64 (MSVC 19.44, Release and Debug, scalar and
 SIMD builds, AVX-512 host) and cross-compiled for Android ARM64 (NDK 27 clang, NEON + SVE).
 Linux / macOS builds use the `portable*` presets but were not run on this machine. See
 [docs/Validation.md](docs/Validation.md).
@@ -156,7 +156,7 @@ not a replacement for the complete license texts.
 | [bcdec](https://github.com/iOrange/bcdec) | [MIT or Unlicense](third_party/licenses/bcdec.LICENSE.txt) | Cook: block decoding |
 | [astc-encoder](https://github.com/ARM-software/astc-encoder) | [Apache-2.0](third_party/licenses/astcenc.LICENSE.txt) | Cook: optional ASTC |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/licenses/CyDoc.LICENSE.txt) | HTML manual; generator is a documentation build tool |
-| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) (private) | [MIT](Documentation/DocData/assets/licenses/CyInsightLib.LICENSE.txt) | Optional shared profiling runtime, only with `CYTEXYR_TRACE=ON` |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) (private) | [MIT](Documentation/DocData/assets/licenses/CyInsightLib.LICENSE.txt) | Optional shared profiling runtime, only with `CYTEXYR_TRACE=ON` |
 
 ## References
 

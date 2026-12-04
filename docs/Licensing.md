@@ -34,7 +34,7 @@ Notes:
 
 ## Optional profiling runtime
 
-With `CYTEXYR_TRACE=ON`, CyTexyr links a common **CyInsightLib 0.1.0** runtime
+With `CYTEXYR_TRACE=ON`, CyTexyr links a common **CyInsightLib 0.1.1** runtime
 (MIT, Copyright (c) 2026 Cyberalien). The private upstream revision is pinned in
 `cmake/Tracing.cmake`; normal builds do not acquire or link it. Preserve its license
 when redistributing the runtime. A fetched package installs the notice to
