@@ -1,5 +1,25 @@
 # CyTexyr Version History
 
+## 0.1.2 (2026-12-16)
+
+Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.
+
+- `SvtPageTable`: for a texture whose size is not a multiple of the tile size (2*k*tileSize + 1
+  pixels: 257, 513, 1025...), a wanted tile and the parent of a non-resident tile are now clamped
+  to the grid of every mip. The last tile of a mip could name one past its row in the next mip:
+  another tile's node, or past the end of the page table on the last row. Test:
+  `testSvtPageTableOddSizes` (513x257, 128-texel tiles) in `cytexyr_streaming_svt_regression`.
+- SIMD: `src/simd/KernelsGeneric.h` is local to each backend (anonymous namespace). Its kernels,
+  instantiated with the same `ScalarV4` in the scalar, SSE2, AVX2 and AVX-512 objects, had
+  external linkage and the linker kept one copy for all: possibly the AVX-512 one, an illegal
+  instruction on a processor without AVX-512. New test `cytexyr_simd_linkage` reads the SIMD
+  objects with `nm` (`CMAKE_NM`) and fails on any kernel instance with external linkage.
+- Trace: when `CYTEXYR_TRACE` is not defined (a host that compiles the sources with its own build),
+  it follows `CYINSIGHTLIB_ENABLED`. The CMake build still defines it from the `CYTEXYR_TRACE`
+  option. New test `cytexyr_trace_follows_insight`.
+- Validated with the Cyngine toolchain: Clang 23.1.7 (`clang-cl` on Windows, `clang++` on Linux),
+  warnings as errors, Debug, optimized with and without `NDEBUG`, and `-O3` ThinLTO.
+
 ## 0.1.1 (2026-12-04)
 
 - Optional CyInsightLib profiling with `CYTEXYR_TRACE=ON`, a shared runtime and

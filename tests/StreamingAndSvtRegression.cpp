@@ -449,6 +449,81 @@ void testSvtPageTable() {
     CYTEXYR_CHECK(!bad.init(classic).ok());
 }
 
+// A texture of 2*k*tileSize + 1 pixels. A mip of an odd number of pixels is rounded down while its
+// tile count is rounded up, so the last tile of a mip has no tile of its own in the next mip (513
+// pixels are 5 tiles, the 256 of the next mip are 2, and 4 >> 1 is 2): its ancestors are the last
+// tiles of their rows, never a tile of another row or past the end of the table.
+void testSvtPageTableOddSizes() {
+    TexCookSettings s;
+    s.format = PixelFormat::rgba8Unorm;
+    s.svtTileSize = 128;
+    s.svtBorder = 4;
+    Image src = makeAlbedo(513, 257, 9);
+    src.setUsage(TextureUsage::generic);
+    CookedTexture cooked;
+    CYTEXYR_CHECK(cookTexture(src, s, cooked).ok());
+    std::vector<std::uint8_t> file;
+    CYTEXYR_CHECK(writeCookedCytex(cooked, s, file).ok());
+    MemoryReadSource mem(file.data(), file.size());
+    CytexReader reader;
+    CYTEXYR_CHECK(reader.open(mem).ok());
+
+    SvtPageTableConfig cfg;
+    cfg.physicalTilesX = 8;
+    cfg.physicalTilesY = 8;
+    cfg.maxRequestsPerUpdate = 64;
+    SvtPageTable pt;
+    CYTEXYR_CHECK(pt.init(reader.asset(), cfg).ok());
+    const auto& mips = pt.mipInfos();
+    CYTEXYR_CHECK(mips.size() >= 2 && mips[0].tilesX == 5 && mips[0].tilesY == 3);
+    CYTEXYR_CHECK(mips[1].tilesX == 2 && mips[1].tilesY == 1); // 256 x 128 pixels
+    const std::uint32_t tiled = static_cast<std::uint32_t>(mips.size());
+
+    // The last tile of mip 0 alone: one request per tiled mip, each the last tile of its grid
+    // on the way up.
+    pt.beginFrame();
+    pt.requestTile(0, mips[0].tilesX - 1, mips[0].tilesY - 1);
+    std::vector<SvtTileRequest> req;
+    pt.update(req);
+    CYTEXYR_CHECK(req.size() == tiled);
+    std::uint32_t x = mips[0].tilesX - 1;
+    std::uint32_t y = mips[0].tilesY - 1;
+    for (std::uint32_t m = 0; m < tiled; ++m) {
+        x = std::min(x, mips[m].tilesX - 1);
+        y = std::min(y, mips[m].tilesY - 1);
+        bool found = false;
+        for (const SvtTileRequest& r : req) {
+            CYTEXYR_CHECK(r.mip < tiled && r.tileX < mips[r.mip].tilesX && r.tileY < mips[r.mip].tilesY);
+            found = found || (r.mip == m && r.tileX == x && r.tileY == y);
+        }
+        CYTEXYR_CHECK(found);
+        x >>= 1;
+        y >>= 1;
+    }
+    for (const SvtTileRequest& r : req) {
+        pt.onTileLoaded(r);
+    }
+    CYTEXYR_CHECK(pt.isResident(0, mips[0].tilesX - 1, mips[0].tilesY - 1));
+    CYTEXYR_CHECK(pt.residentTileCount() == tiled);
+    CYTEXYR_CHECK(pt.translate(0.999f, 0.999f, 0).mapped);
+
+    // Every tile of every mip, wanted and looked up: all inside the table.
+    pt.beginFrame();
+    for (std::uint32_t m = 0; m < tiled; ++m) {
+        for (std::uint32_t ty = 0; ty < mips[m].tilesY; ++ty) {
+            for (std::uint32_t tx = 0; tx < mips[m].tilesX; ++tx) {
+                pt.requestTile(m, tx, ty);
+            }
+        }
+    }
+    pt.update(req);
+    for (const SvtTileRequest& r : req) {
+        CYTEXYR_CHECK(r.mip < tiled && r.tileX < mips[r.mip].tilesX && r.tileY < mips[r.mip].tilesY);
+        pt.onTileLoaded(r);
+    }
+    CYTEXYR_CHECK(pt.pageEntries().size() == pt.gpuDesc().pageEntryCount);
+}
+
 } // namespace
 
 int main() {
@@ -459,5 +534,6 @@ int main() {
     CookedTexture svtCooked;
     testSvtCytex(svtFile, svtCooked);
     testSvtPageTable();
+    testSvtPageTableOddSizes();
     return cytexyr::test::finish("cytexyr_streaming_svt_regression");
 }

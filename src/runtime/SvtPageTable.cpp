@@ -93,9 +93,13 @@ void SvtPageTable::wantTile(std::uint32_t mip, std::uint32_t x, std::uint32_t y)
     if (mip >= m_mipInfos.size()) {
         return;
     }
-    x = std::min(x, m_mipInfos[mip].tilesX - 1);
-    y = std::min(y, m_mipInfos[mip].tilesY - 1);
     for (std::uint32_t m = mip; m < m_mipInfos.size(); ++m) {
+        // Clamped at every mip, not only at the first. A mip of an odd number of pixels is rounded
+        // down while its tile count is rounded up: for a texture of 2*k*tileSize + 1 pixels (257,
+        // 513, 1025...), the last tile of a mip has no tile of its own in the next, and x >> 1
+        // would name one past the row (another tile's node, or past the table on the last row).
+        x = std::min(x, m_mipInfos[m].tilesX - 1);
+        y = std::min(y, m_mipInfos[m].tilesY - 1);
         Tile& t = m_tiles[tileNode(m, x, y)];
         t.lastWanted = m_frame;
         x >>= 1;
@@ -254,7 +258,9 @@ void SvtPageTable::rebuildEntries() const noexcept {
                 if (t.state == TileState::resident) {
                     entry = gpu::svtPackPageEntry(t.slot % m_config.physicalTilesX, t.slot / m_config.physicalTilesX, m, 1);
                 } else if (m + 1 < tiled) {
-                    entry = m_entries[tileNode(m + 1, x >> 1, y >> 1)];
+                    // The parent tile, clamped to the grid of its mip (see wantTile).
+                    const gpu::GpuSvtMipInfo& up = m_mipInfos[m + 1];
+                    entry = m_entries[tileNode(m + 1, std::min(x >> 1, up.tilesX - 1), std::min(y >> 1, up.tilesY - 1))];
                 } else {
                     entry = gpu::svtPackPageEntry(0, 0, tiled, 0); // fall back to the mip tail
                 }

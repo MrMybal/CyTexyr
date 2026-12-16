@@ -43,7 +43,7 @@ void testVersion() {
     CYTEXYR_CHECK(v.major == CYTEXYR_VERSION_MAJOR);
     CYTEXYR_CHECK(v.minor == CYTEXYR_VERSION_MINOR);
     CYTEXYR_CHECK(v.formatMajor == 1);
-    CYTEXYR_CHECK(std::strcmp(versionString(), "0.1.1") == 0);
+    CYTEXYR_CHECK(std::strcmp(versionString(), "0.1.2") == 0);
 }
 
 void testBlockSizes() {

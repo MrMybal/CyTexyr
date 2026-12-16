@@ -5,6 +5,22 @@ critical warnings (`/W4 /permissive- /fp:strict` on MSVC, `-Wall -Wextra -Wpedan
 -ffp-contract=off` on clang/GCC; third-party sources are compiled separately as `SYSTEM`) and 100 %
 of its tests passed.
 
+## 0.1.2 with the Cyngine toolchain (2026-12-16)
+
+Built with the toolchain file Cyngine generates (`toolchain-Win64.cmake`, `toolchain-Linux64.cmake`),
+`-DCMAKE_COMPILE_WARNING_AS_ERROR=ON`, `-DFETCHCONTENT_FULLY_DISCONNECTED=ON`, tests and examples on.
+
+| Platform | Compiler | Configurations | Result |
+| --- | --- | --- | --- |
+| Windows 10 x64 (Zen 4, AVX-512) | Clang 23.1.7 `clang-cl`, MSVC STL 14.44, SDK 10.0.26100, Ninja 1.13.2, CMake 4.5.1 | Debug; `/O2` with asserts; `/O2 /DNDEBUG`; `-O3 -flto=thin /DNDEBUG` | 13/13 each, 0 warnings with `/W4 /WX` |
+| Windows 10 x64 | same, `CYTEXYR_TRACE=ON` with CyInsightLib 0.1.1 (`bc84472`, local source) | `/O2 /DNDEBUG` | 10/10 |
+| Ubuntu 24.04 x64 (WSL 2) | Clang 23.1.7 `clang++`, libstdc++ | Debug; `-O2` with asserts; `-O2 -DNDEBUG` | 13/13 each, 0 warnings with `-Werror` |
+
+New in 0.1.2: `testSvtPageTableOddSizes` (a 513x257 SVT texture with 128-texel tiles: every
+ancestor of the last tile stays inside its mip's grid; 522 checks in the suite),
+`cytexyr_simd_linkage` (no kernel instance of `KernelsGeneric.h` with external linkage in the
+SIMD objects; checked to fail on 0.1.1 objects, COFF and ELF) and `cytexyr_trace_follows_insight`.
+
 ## Environment (2026-11-29)
 
 * Windows 10 x64, AMD Ryzen 9 7900X (Zen 4: SSE2, AVX2 and AVX-512 backends all exercised).
@@ -70,5 +86,5 @@ vary by up to ~2x between runs; they are indicative, not reference benchmarks.
 
 * `CyTexyrShared.slang` has not been compiled (no `slangc`); its structs are the C++ headers
   themselves, guarded by `static_assert`s. `validate.py` compiles it when `slangc` is on `PATH`.
-* Linux / macOS builds and ARM64 test execution were not run on this machine.
+* macOS builds and ARM64 test execution were not run on this machine (Linux x64: see 0.1.2 above).
 * Mip generation is memory bound; the SIMD filter kernels do not speed it up measurably yet.

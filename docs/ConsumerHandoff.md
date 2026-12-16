@@ -1,6 +1,6 @@
 # CyTexyr consumer handoff — Cyveyl, CyPakyr, Shaderixel, CyImgView
 
-CyTexyr 0.1.1, `.cytex` format 1.0. This page is the integration contract for the Cyngine
+CyTexyr 0.1.2, `.cytex` format 1.0. This page is the integration contract for the Cyngine
 consumers. Everything below is available from the installed package
 (`cmake --install <build> --prefix <prefix>`).
 
@@ -122,7 +122,7 @@ Color space is in `TextureAsset::colorSpace`; sRGB formats decode in hardware.
 
 ## 6. Versioning and compatibility
 
-* Package version 0.1.1 (`SameMinorVersion` compatibility). `.cytex` major 1: readers reject other
+* Package version 0.1.2 (`SameMinorVersion` compatibility). `.cytex` major 1: readers reject other
   majors; minor bumps stay backward compatible (new codecs / flags only).
 * Enum values serialized in `.cytex` (`PixelFormat`, `ColorSpace`, `TextureDimension`,
   `TextureUsage`, `PayloadCodec`) are frozen; new values are appended.
