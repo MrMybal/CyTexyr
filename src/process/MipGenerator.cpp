@@ -1,4 +1,5 @@
 #include "cytexyr/process/MipGenerator.h"
+#include "detail/FiniteValues.h"
 #include "detail/Trace.h"
 
 #include "cytexyr/process/ColorSpace.h"
@@ -309,7 +310,15 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
     d.mipLevels = 1;
     Image result;
     CYTEXYR_RETURN_IF_ERROR(Image::create(d, result));
-    resampleVolume(src.pixelsF(), src.width(), src.height(), 1, result.pixelsF(), width, height, 1,
+    const float* source = src.pixelsF();
+    const std::size_t floats = static_cast<std::size_t>(src.width()) * src.height() * 4;
+    std::vector<float> finite;
+    if (!detail::allSummable(source, floats)) {
+        finite.assign(source, source + floats);
+        detail::makeFinite(finite.data(), floats);
+        source = finite.data();
+    }
+    resampleVolume(source, src.width(), src.height(), 1, result.pixelsF(), width, height, 1,
                    filter, wrap, simd::kernels(backend), nullptr);
     out = std::move(result);
     return Status::success();
@@ -358,6 +367,7 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
                 }
             }
         }
+        detail::makeFinite(dispersion[0].data(), px0 * 4);
         normalizeNormals(dispersion[0].data(), px0);
         for (std::uint32_t m = 1; m < levels; ++m) {
             const Extent3D a = image.mipExtent(m - 1);
@@ -379,6 +389,7 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
         float* p = work.pixelsF(layer, 0);
         const std::size_t px = work.data(layer, 0).size() / 16;
         if (srgb) {
+            detail::makeFinite(p, px * 4); // the kernels expect finite values
             k.decodeSrgbRgba(p, px);
         }
         if (normalMap && settings.normalsUnorm) {
@@ -388,6 +399,7 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
                 }
             }
         }
+        detail::makeFinite(p, px * 4);
         if (normalMap) {
             normalizeNormals(p, px);
         }

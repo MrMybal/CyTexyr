@@ -1,4 +1,5 @@
 #include "cytexyr/process/CubemapTools.h"
+#include "detail/FiniteValues.h"
 #include "detail/Trace.h"
 
 #include <algorithm>
@@ -137,6 +138,28 @@ void sampleCubeFace(const float* face, std::uint32_t n, float s, float t, float 
     }
 }
 
+/// Mip 0 of `source` as rgba32Float values that can be interpolated: `source` itself when it
+/// already is, `storage` (converted, without NaN nor infinity) otherwise.
+Status filterableSource(const Image& source, Image& storage, const Image*& out) {
+    out = &source;
+    if (source.format() != PixelFormat::rgba32Float) {
+        CYTEXYR_RETURN_IF_ERROR(toRgba32f(source, storage));
+        out = &storage;
+    }
+    for (std::uint32_t layer = 0; layer < out->layers(); ++layer) {
+        const std::size_t floats = out->data(layer, 0).size() / 4;
+        if (detail::allSummable(out->pixelsF(layer), floats)) {
+            continue;
+        }
+        if (out != &storage) {
+            storage = source;
+            out = &storage;
+        }
+        detail::makeFinite(storage.pixelsF(layer), floats);
+    }
+    return Status::success();
+}
+
 bool isCube(const Image& image) noexcept {
     return image.dimension() == TextureDimension::textureCube ||
            image.dimension() == TextureDimension::textureCubeArray;
@@ -151,11 +174,8 @@ Status equirectToCubemap(const Image& equirect, std::uint32_t faceSize, Image& c
         return Status(StatusCode::invalidArgument, "invalid equirect source or face size");
     }
     Image src;
-    const Image* srcPtr = &equirect;
-    if (equirect.format() != PixelFormat::rgba32Float) {
-        CYTEXYR_RETURN_IF_ERROR(toRgba32f(equirect, src));
-        srcPtr = &src;
-    }
+    const Image* srcPtr = nullptr;
+    CYTEXYR_RETURN_IF_ERROR(filterableSource(equirect, src, srcPtr));
     ImageDesc d;
     d.dimension = TextureDimension::textureCube;
     d.format = PixelFormat::rgba32Float;
@@ -211,11 +231,8 @@ Status cubemapToEquirect(const Image& cube, std::uint32_t width, std::uint32_t h
         return Status(StatusCode::invalidArgument, "cubemapToEquirect needs an uncompressed cubemap");
     }
     Image src;
-    const Image* c = &cube;
-    if (cube.format() != PixelFormat::rgba32Float) {
-        CYTEXYR_RETURN_IF_ERROR(toRgba32f(cube, src));
-        c = &src;
-    }
+    const Image* c = nullptr;
+    CYTEXYR_RETURN_IF_ERROR(filterableSource(cube, src, c));
     ImageDesc d;
     d.format = PixelFormat::rgba32Float;
     d.width = width;

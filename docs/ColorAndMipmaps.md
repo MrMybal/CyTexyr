@@ -35,6 +35,12 @@ the source to `linearColorSpaceOf(target)`, filters, then re-encodes the transfe
 8-bit / BCn / ASTC LDR targets. A black/white sRGB checkerboard therefore mips to 0.7354 encoded
 (50 % linear grey), never to the darkened 0.5 of a gamma-space average (tested for every filter).
 
+Filters have negative lobes and matrices negative terms, so one infinite texel would give NaN
+(`inf - inf`, `inf * 0`) over its whole footprint. Before any weighted sum NaN counts as 0 and
+infinities (or magnitudes above 1e18, a sun written as `FLT_MAX`) as +-65504, the largest half float.
+`generateMipmaps` keeps mip 0 as is; the cooker cleans mip 0 of color images too, because a GPU
+filter has the same problem.
+
 ## Mip filters (`MipGenerator.h`)
 
 | Filter | Kernel | Radius (destination texels) |

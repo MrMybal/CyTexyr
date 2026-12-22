@@ -1,5 +1,15 @@
 # Historique de CyTexyr
 
+## Non publié
+
+Corrections de l'audit des librairies du 2026-12-22 (numéros de sa fiche). Le format `.cytex` reste
+en 1.0. « À recuire » signale les textures dont les octets cuits changent.
+
+- **B2** - Un texel infini ou NaN ne noircit plus les mips autour de lui. Les mips, `resizeImage`,
+  HDRI <-> cubemap, la conversion de gamut et la cuisson (images de couleur) comptent un NaN comme 0
+  et les infinis, ou les valeurs au-delà de 1e18, comme ±65504. Le mip 0 de `generateMipmaps` reste
+  tel quel. À recuire : les images HDR avec des texels infinis.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

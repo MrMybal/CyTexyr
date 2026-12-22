@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -535,6 +536,98 @@ void testResize() {
     CYTEXYR_CHECK_NEAR(down.pixelsF()[0], sum / 16.0, 1e-5);
 }
 
+/// Smallest R value of a mip (NaN counts as -1).
+float minRed(const Image& img, std::uint32_t layer, std::uint32_t mip) {
+    float lowest = std::numeric_limits<float>::max();
+    const float* p = img.pixelsF(layer, mip);
+    for (std::size_t i = 0; i < img.data(layer, mip).size() / 16; ++i) {
+        lowest = std::min(lowest, std::isnan(p[4 * i]) ? -1.0f : p[4 * i]);
+    }
+    return lowest;
+}
+
+Image makeSky(std::uint32_t w, std::uint32_t h, float sky, ColorSpace cs = ColorSpace::linear) {
+    Image img = makeImage(w, h, cs, TextureUsage::hdrEnvironment);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(w) * h; ++i) {
+        float* p = img.pixelsF() + 4 * i;
+        p[0] = p[1] = p[2] = sky;
+        p[3] = 1.0f;
+    }
+    return img;
+}
+
+void setTexel(Image& img, std::uint32_t x, std::uint32_t y, float v) {
+    float* p = img.pixelsF() + (static_cast<std::size_t>(y) * img.width() + x) * 4;
+    p[0] = p[1] = p[2] = v;
+}
+
+// One infinite texel (a half-float sun that saturated) must not turn into NaN: inf - inf in the
+// negative lobes of a filter, inf * 0 in a bilinear lookup, inf - inf in a color matrix.
+void testNonFiniteSources() {
+    const float inf = std::numeric_limits<float>::infinity();
+    for (float sun : {inf, std::numeric_limits<float>::max()}) {
+        Image sky = makeSky(256, 256, 1.0f);
+        setTexel(sky, 100, 100, sun);
+        for (MipFilter f : kFilters) {
+            Image chain = sky;
+            MipSettings s;
+            s.filter = f;
+            CYTEXYR_CHECK(generateMipmaps(chain, s).ok());
+            CYTEXYR_CHECK(chain.pixelsF()[(100 * 256 + 100) * 4] == sun); // mip 0 is kept as is
+            float lowest = 1.0f;
+            for (std::uint32_t m = 1; m < chain.mipLevels(); ++m) {
+                lowest = std::min(lowest, minRed(chain, 0, m));
+            }
+            CYTEXYR_CHECK(lowest >= 1.0f);
+        }
+        Image small;
+        CYTEXYR_CHECK(resizeImage(sky, 128, 128, MipFilter::kaiser, MipWrap::clamp, small).ok());
+        CYTEXYR_CHECK(allFinite(small));
+        Image cube;
+        CYTEXYR_CHECK(equirectToCubemap(sky, 32, cube).ok());
+        CYTEXYR_CHECK(allFinite(cube));
+        cube.pixelsF(2)[0] = sun;
+        Image equirect;
+        CYTEXYR_CHECK(cubemapToEquirect(cube, 64, 32, equirect).ok());
+        CYTEXYR_CHECK(allFinite(equirect));
+
+        // The whole cook, with and without a color matrix that has negative terms (AP1 -> Rec.709).
+        for (ColorSpace cs : {ColorSpace::linear, ColorSpace::acesCg}) {
+            Image source = sky;
+            source.setColorSpace(cs);
+            TexCookSettings cook;
+            cook.quality = EncodeQuality::fast;
+            cook.overrideColorSpace = true;
+            cook.colorSpace = ColorSpace::linear;
+            CookedTexture cooked;
+            CYTEXYR_CHECK(cookTexture(source, cook, cooked).ok());
+            Image decoded;
+            CYTEXYR_CHECK(decodeImage(cooked.image, decoded).ok());
+            CYTEXYR_CHECK(decoded.pixelsF()[(100 * 256 + 100) * 4] > 60000.0f); // still the sun
+            float lowest = 1.0f;
+            for (std::uint32_t m = 0; m < decoded.mipLevels(); ++m) {
+                lowest = std::min(lowest, minRed(decoded, 0, m));
+            }
+            CYTEXYR_CHECK(lowest > 0.9f);
+        }
+    }
+    // NaN texels count as 0, negative infinity as the lowest half float.
+    Image bad = makeSky(64, 64, 1.0f);
+    setTexel(bad, 10, 10, std::numeric_limits<float>::quiet_NaN());
+    setTexel(bad, 40, 40, -inf);
+    MipSettings s;
+    s.clamp = ValueClamp::none;
+    CYTEXYR_CHECK(generateMipmaps(bad, s).ok());
+    bool finite = true;
+    for (std::uint32_t m = 1; m < bad.mipLevels(); ++m) {
+        finite = finite && minRed(bad, 0, m) >= -65504.0f * 2.0f && std::isfinite(minRed(bad, 0, m));
+        for (std::size_t i = 0; i < bad.data(0, m).size() / 4; ++i) {
+            finite = finite && std::isfinite(bad.pixelsF(0, m)[i]);
+        }
+    }
+    CYTEXYR_CHECK(finite);
+}
+
 } // namespace
 
 int main() {
@@ -549,5 +642,6 @@ int main() {
     testVolumesAndArrays();
     testDeterminismAndParity();
     testResize();
+    testNonFiniteSources();
     return cytexyr::test::finish("cytexyr_mipmap_toksvig_regression");
 }

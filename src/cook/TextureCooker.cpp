@@ -1,4 +1,5 @@
 #include "cytexyr/cook/TextureCooker.h"
+#include "detail/FiniteValues.h"
 #include "detail/Trace.h"
 
 #include "cytexyr/cook/SvtBaker.h"
@@ -112,6 +113,11 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
     }
     // 2. Strict linear working space (filtering always happens in linear light).
     if (!dataUsage) {
+        for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
+            for (std::uint32_t mip = 0; mip < work.mipLevels(); ++mip) {
+                detail::makeFinite(work.pixelsF(layer, mip), work.data(layer, mip).size() / 4);
+            }
+        }
         CYTEXYR_RETURN_IF_ERROR(convertColorSpace(work, linearColorSpaceOf(outputCs), CpuBackend::automatic));
     }
 

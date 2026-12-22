@@ -1,5 +1,15 @@
 # CyTexyr Version History
 
+## Unreleased
+
+Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cytex` format stays
+1.0. "Cook again" marks the textures whose cooked bytes change.
+
+- **B2** - An infinite or NaN texel no longer blackens the mips around it. Mips, `resizeImage`,
+  HDRI <-> cubemap, gamut conversion and the cooker (color images) count NaN as 0 and infinities,
+  or magnitudes above 1e18, as +-65504. Mip 0 of `generateMipmaps` is still kept as is. Cook again:
+  HDR images with infinite texels.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

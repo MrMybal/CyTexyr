@@ -63,7 +63,7 @@ struct MipSettings {
 /// Generates the mip chain of an rgba32Float image in place (every layer / face / slice).
 /// Mip 0 is kept as is. Filtering is always performed in linear light: images whose color space
 /// uses the sRGB transfer are decoded, filtered and re-encoded. Non-color (`data`) images are
-/// filtered as stored.
+/// filtered as stored. NaN texels count as 0 and infinite ones as +-65504 (largest half float).
 [[nodiscard]] Status generateMipmaps(Image& image, const MipSettings& settings = {});
 
 /// Separable resize of mip 0 / layer 0 of an rgba32Float 2D image (same filter definitions,
