@@ -78,6 +78,10 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   chargement). `SvtPageTable::translate` et `svtTranslate` dans `CyTexyrShared.slang` ; les shaders qui
   ont une copie de ce code ont besoin de la même correction.
 
+- **B10** - `maxDimension` donne exactement cette taille au plus grand côté. Une taille sur sept
+  sortait trop courte d'un texel (564 réduit à 511 au lieu de 512). L'autre côté est arrondi au texel
+  le plus proche, et non plus vers le bas : il peut en gagner un.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

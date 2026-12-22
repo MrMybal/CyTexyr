@@ -845,6 +845,34 @@ void testResizeLikeAMip() {
     CYTEXYR_CHECK(!resizeImage(volume, 2, 2, MipSettings{}, volume).ok());
 }
 
+// maxDimension is the size of the longest side, exactly: 564 gave 511 instead of 512.
+void testMaxDimensionIsExact() {
+    TexCookSettings s;
+    s.generateMips = false;
+    s.format = PixelFormat::rgba8Unorm;
+    int wrong = 0;
+    int tried = 0;
+    const auto cookedSize = [&](std::uint32_t w, std::uint32_t h, std::uint32_t longest) {
+        s.maxDimension = longest;
+        CookedTexture cooked;
+        CYTEXYR_CHECK(cookTexture(makeImage(w, h, ColorSpace::data, TextureUsage::generic), s, cooked).ok());
+        return cooked.image.mipExtent(0);
+    };
+    for (std::uint32_t longest : {64u, 100u, 512u, 1024u}) {
+        for (std::uint32_t size = longest + 1; size <= longest * 4; size += 1 + longest / 64) {
+            const bool tall = (size & 1) != 0;
+            const Extent3D e = tall ? cookedSize(1, size, longest) : cookedSize(size, 1, longest);
+            ++tried;
+            wrong += (tall ? e.height : e.width) != longest || (tall ? e.width : e.height) != 1 ? 1 : 0;
+        }
+    }
+    std::printf("  max size: %d of %d sizes reduced to something else\n", wrong, tried);
+    CYTEXYR_CHECK(wrong == 0);
+    CYTEXYR_CHECK(cookedSize(564, 282, 512) == (Extent3D{512, 256, 1}));
+    CYTEXYR_CHECK(cookedSize(1000, 333, 500) == (Extent3D{500, 167, 1})); // nearest, 166.5 rounded up
+    CYTEXYR_CHECK(cookedSize(300, 200, 300) == (Extent3D{300, 200, 1}));  // already fits
+}
+
 // Reducing mip 0 with a sharp filter must not ring below the darkest texel: next to a sun the
 // undershoot was negative, which BC6H stores as black.
 void testResizeStaysInRange() {
@@ -959,6 +987,7 @@ int main() {
     testDeterminismAndParity();
     testResize();
     testResizeStaysInRange();
+    testMaxDimensionIsExact();
     testAlphaWeightedColor();
     testResizeLikeAMip();
     testNonFiniteSources();

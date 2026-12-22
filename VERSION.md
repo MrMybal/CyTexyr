@@ -70,6 +70,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   the opposite edge of the slot (thin stray lines while tiles load). `SvtPageTable::translate` and
   `svtTranslate` in `CyTexyrShared.slang`; shaders that hold a copy of this code need the same fix.
 
+- **B10** - `maxDimension` gives the longest side exactly that size. One size in seven came out one
+  texel short (564 reduced to 511 instead of 512). The other side is rounded to the nearest texel, no
+  longer down, so it can gain one.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

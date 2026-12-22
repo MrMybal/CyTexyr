@@ -169,9 +169,12 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
     // 3. Optional downscale of mip 0.
     if (settings.maxDimension > 0 && std::max(work.width(), work.height()) > settings.maxDimension &&
         work.dimension() != TextureDimension::texture3D) {
-        const float s = static_cast<float>(settings.maxDimension) / static_cast<float>(std::max(work.width(), work.height()));
-        const std::uint32_t nw = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(work.width()) * s));
-        const std::uint32_t nh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(work.height()) * s));
+        const std::uint64_t longest = std::max(work.width(), work.height());
+        const auto reduced = [&](std::uint32_t size) { // nearest; the longest side gets maxDimension exactly
+            return std::max(1u, static_cast<std::uint32_t>((std::uint64_t{size} * settings.maxDimension + longest / 2) / longest));
+        };
+        const std::uint32_t nw = reduced(work.width());
+        const std::uint32_t nh = reduced(work.height());
         const bool cube = work.dimension() == TextureDimension::textureCube ||
                           work.dimension() == TextureDimension::textureCubeArray;
         Image resized;
