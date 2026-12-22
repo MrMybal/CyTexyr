@@ -55,6 +55,13 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   Elle coûte maintenant presque autant qu'une cuisson classique (c'était 1,8 fois plus long pour une
   texture BC7 de 4096).
 
+- **O3** - `MipStreamer` ne relit plus un mip sans cesse quand le niveau voulu oscille autour d'un
+  entier (80 Mio en 100 images pour une texture de 4096 entre 0,98 et 1,02, maintenant 0). Nouveau
+  réglage `MipStreamerConfig::releaseMargin`, 0,25 par défaut : un mip est libéré quand le niveau voulu
+  est plus grossier d'autant ; si la mémoire manque, les mips gardés par la marge partent les premiers.
+  Le comportement change pour les hôtes qui donnent des niveaux fractionnaires. Les niveaux entiers
+  s'appliquent comme avant.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

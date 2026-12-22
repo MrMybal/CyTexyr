@@ -10,7 +10,11 @@
   its tail touches 1976 bytes and never reaches mip 0).
 * `MipStreamer` plans residency under a GPU byte budget: tails resident from `addTexture`, one
   level at a time coarse -> fine (contiguous chain, min-LOD clamp friendly), finest mips evicted
-  first when the desired LOD becomes coarser, lower-priority textures evicted under pressure.
+  first when the desired LOD becomes coarser, lower-priority textures evicted under pressure and
+  only when that makes enough room.
+  A mip is released once a fractional desired LOD is `releaseMargin` (0.25) past the level that needs
+  it, so an LOD hovering around an integer does not read it again; under pressure such mips leave
+  first. An integral LOD is applied as is, for hosts that have their own hysteresis.
   `MipLoadRequest::ranges` are the exact `.cytex` ranges to hand to `CyPakyr::ReadRange`.
   `computeDesiredMip(texW, texH, screenW, screenH)` gives the LOD from projected size.
 

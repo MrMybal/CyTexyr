@@ -50,6 +50,12 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   `CookedTexture::image`, which still holds every mip, byte for byte as before. Its cost is now close
   to that of a classic cook (it was 1.8 times as long for a 4096 BC7 texture).
 
+- **O3** - `MipStreamer` no longer reads a mip again and again when the desired LOD hovers around an
+  integer (80 MiB in 100 frames for a 4096 texture between 0.98 and 1.02, now 0). New setting
+  `MipStreamerConfig::releaseMargin`, 0.25 by default: a mip is released once the desired LOD is that
+  much coarser; under memory pressure, mips kept by the margin leave first. Behavior change for hosts
+  that pass fractional LODs. Integral LODs are applied as before.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

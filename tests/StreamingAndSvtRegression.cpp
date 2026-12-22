@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <random>
 #include <vector>
@@ -234,6 +235,97 @@ void testMipStreamerDoesNotThrash() {
     }
     CYTEXYR_CHECK(streamer.residentFirstMip(big) == 1);
     CYTEXYR_CHECK(evicted > 0 && streamer.residentBytes() + (4ull << 20) > streamer.budgetBytes());
+}
+
+// A desired level that hovers around an integer must not release a mip and read it again each time,
+// yet the mips kept for that are the first to leave when memory is needed.
+void testMipStreamerReleaseMargin() {
+    std::vector<MipLoadRequest> loads;
+    std::vector<MipEviction> evictions;
+    const auto step = [&](MipStreamer& streamer) {
+        std::uint64_t read = 0;
+        streamer.update(loads, evictions);
+        for (const MipLoadRequest& r : loads) {
+            read += r.gpuBytes;
+            streamer.onMipLoaded(r.texture, r.mip);
+        }
+        return read;
+    };
+    {
+        MipStreamer streamer; // 256 MiB for one texture of 21 MiB
+        const StreamHandle h = streamer.addTexture(plannedAsset(4096, 6));
+        std::uint64_t read = 0;
+        for (int frame = 0; frame < 200; ++frame) {
+            streamer.setDesiredMip(h, ((frame / 10) & 1) != 0 ? 1.02f : 0.98f);
+            const std::uint64_t bytes = step(streamer);
+            read += frame >= 100 ? bytes : 0u;
+        }
+        std::printf("  desired level 0.98 <-> 1.02: %.0f MiB read again in 100 frames\n", static_cast<double>(read) / 1048576.0);
+        CYTEXYR_CHECK(read == 0 && streamer.residentFirstMip(h) == 0);
+        // Clearly coarser, or an integral level (the host has decided): released.
+        streamer.setDesiredMip(h, 1.5f);
+        CYTEXYR_CHECK(step(streamer) == 0 && streamer.residentFirstMip(h) == 1);
+        streamer.setDesiredMip(h, 2.0f);
+        CYTEXYR_CHECK(step(streamer) == 0 && streamer.residentFirstMip(h) == 2);
+        // The margin keeps, it does not load.
+        streamer.setDesiredMip(h, 1.02f);
+        for (int i = 0; i < 4; ++i) {
+            step(streamer);
+        }
+        CYTEXYR_CHECK(streamer.residentFirstMip(h) == 1);
+        // Any float is a valid level.
+        streamer.setDesiredMip(h, std::numeric_limits<float>::infinity());
+        step(streamer);
+        CYTEXYR_CHECK(streamer.residentFirstMip(h) == 6);
+        streamer.setDesiredMip(h, std::numeric_limits<float>::quiet_NaN());
+        streamer.setDesiredMip(h, -3.0f);
+        for (int i = 0; i < 8; ++i) {
+            step(streamer);
+        }
+        CYTEXYR_CHECK(streamer.residentFirstMip(h) == 0);
+    }
+    {
+        // 1024 BC7: 1 MiB for mip 0, 1.33 MiB in all. Room for one and a half.
+        MipStreamerConfig cfg;
+        cfg.budgetBytes = 2ull << 20;
+        MipStreamer streamer(cfg);
+        const StreamHandle a = streamer.addTexture(plannedAsset(1024, 4));
+        const StreamHandle b = streamer.addTexture(plannedAsset(1024, 4));
+        streamer.setDesiredMip(a, 0.9f, 2.0f);
+        streamer.setDesiredMip(b, 5.0f, 1.0f);
+        for (int i = 0; i < 6; ++i) {
+            step(streamer);
+        }
+        CYTEXYR_CHECK(streamer.residentFirstMip(a) == 0);
+        streamer.setDesiredMip(a, 1.1f, 2.0f);
+        step(streamer);
+        CYTEXYR_CHECK(streamer.residentFirstMip(a) == 0); // nobody needs its memory
+        streamer.setDesiredMip(b, 0.0f, 1.0f);            // less important, but it does want its mip 0
+        for (int i = 0; i < 6; ++i) {
+            step(streamer);
+            CYTEXYR_CHECK(streamer.residentBytes() <= cfg.budgetBytes);
+        }
+        CYTEXYR_CHECK(streamer.residentFirstMip(a) == 1 && streamer.residentFirstMip(b) == 0);
+        // A lower budget takes back what is only kept by the margin.
+        streamer.setDesiredMip(b, 1.1f, 1.0f);
+        step(streamer);
+        CYTEXYR_CHECK(streamer.residentFirstMip(b) == 0);
+        streamer.setBudget(1ull << 20);
+        step(streamer);
+        CYTEXYR_CHECK(streamer.residentFirstMip(b) == 1 && streamer.residentFirstMip(a) == 1);
+        // Without margin, a mip leaves as soon as it is not wanted.
+        cfg.releaseMargin = 0.0f;
+        MipStreamer strict(cfg);
+        const StreamHandle c = strict.addTexture(plannedAsset(1024, 4));
+        strict.setDesiredMip(c, 0.98f);
+        for (int i = 0; i < 6; ++i) {
+            step(strict);
+        }
+        CYTEXYR_CHECK(strict.residentFirstMip(c) == 0);
+        strict.setDesiredMip(c, 1.02f);
+        step(strict);
+        CYTEXYR_CHECK(strict.residentFirstMip(c) == 1);
+    }
 }
 
 // The end of a read asked for a removed texture must not count for the one that came after it: that
@@ -789,6 +881,7 @@ int main() {
     testMipTailStreaming();
     testMipStreamer();
     testMipStreamerDoesNotThrash();
+    testMipStreamerReleaseMargin();
     testMipStreamerLateLoads();
     testSvtPageTableLateLoads();
     testSvtBakeAndBorders();
