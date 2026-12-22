@@ -793,6 +793,20 @@ void testAlphaWeightedColor() {
     CYTEXYR_CHECK(!equal(mips(random, TextureUsage::albedo, AlphaWeighting::automatic), mips(random, TextureUsage::albedo, AlphaWeighting::off)));
 }
 
+/// Fine ridges, one or two texels wide, facing left and right.
+Image makeRidges(std::uint32_t n, float slope, std::uint32_t texels = 2) {
+    Image normals = makeImage(n, n, ColorSpace::data, TextureUsage::normalMap);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        const float x = ((i % n) & texels) != 0 ? slope : -slope;
+        float* p = normals.pixelsF() + 4 * i;
+        p[0] = x * 0.5f + 0.5f;
+        p[1] = 0.5f;
+        p[2] = std::sqrt(1.0f - x * x) * 0.5f + 0.5f;
+        p[3] = 1.0f;
+    }
+    return normals;
+}
+
 // Halving an image with the settings of the mips gives mip 1, bit for bit, on any backend or job
 // system: maxDimension and dropping mips are the same thing.
 void testResizeLikeAMip() {
@@ -808,6 +822,7 @@ void testResizeLikeAMip() {
     const Case cases[] = {{TextureDimension::texture2D, 128, 64, 1, ColorSpace::srgb, TextureUsage::albedo},
                           {TextureDimension::texture2DArray, 64, 64, 3, ColorSpace::displayP3, TextureUsage::ui},
                           {TextureDimension::textureCube, 32, 32, 6, ColorSpace::linear, TextureUsage::hdrEnvironment},
+                          {TextureDimension::texture2D, 64, 64, 1, ColorSpace::data, TextureUsage::normalMap},
                           {TextureDimension::texture2D, 64, 64, 1, ColorSpace::data, TextureUsage::ormMetallicRoughness}};
     for (const Case& c : cases) {
         ImageDesc d;
@@ -824,8 +839,10 @@ void testResizeLikeAMip() {
                 img.pixelsF(layer)[i] = uni(rng);
             }
         }
+        const Image normals = makeRidges(c.width, 0.6f);
         MipSettings s;
         s.preserveAlphaCoverage = c.usage == TextureUsage::albedo;
+        s.toksvigNormalMap = c.usage == TextureUsage::ormMetallicRoughness ? &normals : nullptr;
         s.backend = CpuBackend::scalar;
         Image chain = img;
         CYTEXYR_CHECK(generateMipmaps(chain, s).ok());
@@ -843,6 +860,86 @@ void testResizeLikeAMip() {
     d.width = d.height = d.depth = 4;
     CYTEXYR_CHECK(Image::create(d, volume).ok());
     CYTEXYR_CHECK(!resizeImage(volume, 2, 2, MipSettings{}, volume).ok());
+}
+
+// maxDimension reduces the normals too: a reduced normal map is made of unit normals, and the
+// Toksvig map follows the image it goes with. That cook failed.
+void testMaxDimensionReducesNormals() {
+    TexCookSettings s;
+    s.maxDimension = 128;
+    s.format = PixelFormat::rgba32Float;
+    CookedTexture cooked;
+    CYTEXYR_CHECK(cookTexture(makeRidges(256, 0.7f), s, cooked).ok());
+    for (std::uint32_t m = 0; m < 3; ++m) {
+        double mean = 0.0;
+        double shortest = 1.0;
+        const std::size_t px = cooked.image.data(0, m).size() / 16;
+        for (std::size_t i = 0; i < px; ++i) {
+            const float* p = cooked.image.pixelsF(0, m) + 4 * i;
+            const double x = p[0] * 2.0 - 1.0;
+            const double y = p[1] * 2.0 - 1.0;
+            const double z = p[2] * 2.0 - 1.0;
+            const double length = std::sqrt(x * x + y * y + z * z);
+            mean += length / static_cast<double>(px);
+            shortest = std::min(shortest, length);
+        }
+        std::printf("  normals reduced to 128, mip %u: mean length %.3f, shortest %.3f\n", m, mean, shortest);
+        CYTEXYR_CHECK(shortest > 0.999 && mean < 1.001);
+    }
+
+    // Roughness 0.3 over ridges. Reduced to the half, it is what mip 1 is without the reduction, and
+    // the next mips do not count the lost normals twice, nor forget them. Ridges of one texel vanish
+    // in the reduction, those of two in the next mip, and the random normals a bit at every step.
+    Image random = makeImage(256, 256, ColorSpace::data, TextureUsage::normalMap);
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> slope(-0.2f, 0.2f);
+    for (std::size_t i = 0; i < 256u * 256u; ++i) {
+        const float x = slope(rng);
+        const float y = slope(rng);
+        random.pixelsF()[4 * i] = x * 0.5f + 0.5f;
+        random.pixelsF()[4 * i + 1] = y * 0.5f + 0.5f;
+        random.pixelsF()[4 * i + 2] = std::sqrt(1.0f - x * x - y * y) * 0.5f + 0.5f;
+    }
+    Image orm = makeImage(256, 256, ColorSpace::data, TextureUsage::ormMetallicRoughness);
+    for (std::size_t i = 0; i < 256u * 256u; ++i) {
+        orm.pixelsF()[4 * i] = 1.0f;
+        orm.pixelsF()[4 * i + 1] = 0.3f;
+        orm.pixelsF()[4 * i + 3] = 1.0f;
+    }
+    const auto roughness = [](const CookedTexture& c, std::uint32_t mip) {
+        double sum = 0.0;
+        const std::size_t px = c.image.data(0, mip).size() / 16;
+        for (std::size_t i = 0; i < px; ++i) {
+            sum += static_cast<double>(c.image.pixelsF(0, mip)[4 * i + 1]);
+        }
+        return sum / static_cast<double>(px);
+    };
+    for (const Image& normals : {makeRidges(256, 0.5f, 1), makeRidges(256, 0.5f, 2), random}) {
+        s.mips.toksvigNormalMap = &normals;
+        s.maxDimension = 128;
+        CookedTexture reduced;
+        const Status status = cookTexture(orm, s, reduced);
+        CYTEXYR_CHECK(status.ok());
+        s.maxDimension = 0;
+        CookedTexture whole;
+        CYTEXYR_CHECK(cookTexture(orm, s, whole).ok());
+        for (std::uint32_t m = 0; status.ok() && m < 6; ++m) {
+            std::printf("  Toksvig, reduced mip %u: roughness %.4f, mip %u of the whole image %.4f\n", m,
+                        roughness(reduced, m), m + 1, roughness(whole, m + 1));
+            CYTEXYR_CHECK_NEAR(roughness(reduced, m), roughness(whole, m + 1), 0.01);
+        }
+        CYTEXYR_CHECK(roughness(whole, 2) > 0.33); // the normals do widen it
+    }
+
+    // The size of the reduced image is accepted as well: it was the only one that worked.
+    const Image small = makeRidges(128, 0.5f);
+    s.maxDimension = 128;
+    s.mips.toksvigNormalMap = &small;
+    CYTEXYR_CHECK(cookTexture(orm, s, cooked).ok());
+    CYTEXYR_CHECK_NEAR(roughness(cooked, 0), 0.3, 1e-4);
+    const Image other = makeRidges(64, 0.5f);
+    s.mips.toksvigNormalMap = &other;
+    CYTEXYR_CHECK(!cookTexture(orm, s, cooked).ok());
 }
 
 // maxDimension is the size of the longest side, exactly: 564 gave 511 instead of 512.
@@ -988,6 +1085,7 @@ int main() {
     testResize();
     testResizeStaysInRange();
     testMaxDimensionIsExact();
+    testMaxDimensionReducesNormals();
     testAlphaWeightedColor();
     testResizeLikeAMip();
     testNonFiniteSources();

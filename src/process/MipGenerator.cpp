@@ -525,6 +525,31 @@ private:
     float m_hi[4]{};
 };
 
+/// The normals of the Toksvig map, decoded, of unit length. They must match the image they go with.
+Status loadToksvigNormals(const MipSettings& settings, std::uint32_t width, std::uint32_t height, std::vector<float>& normals) {
+    const Image& nm = *settings.toksvigNormalMap;
+    if (nm.width() != width || nm.height() != height || nm.empty() || isCompressedFormat(nm.format())) {
+        return Status(StatusCode::invalidArgument, "Toksvig normal map must match the roughness image size");
+    }
+    if (settings.roughnessChannel > 3) {
+        return Status(StatusCode::invalidArgument, "invalid roughness channel");
+    }
+    Image decoded;
+    CYTEXYR_RETURN_IF_ERROR(toRgba32f(nm, decoded));
+    const std::size_t px = static_cast<std::size_t>(width) * height;
+    normals.assign(decoded.pixelsF(), decoded.pixelsF() + px * 4);
+    if (settings.toksvigNormalsUnorm) {
+        for (std::size_t i = 0; i < px; ++i) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                normals[4 * i + c] = normals[4 * i + c] * 2.0f - 1.0f;
+            }
+        }
+    }
+    detail::makeFinite(normals.data(), px * 4);
+    normalizeNormals(normals.data(), px);
+    return Status::success();
+}
+
 Status fixFilteredEdges(Image& work, std::uint32_t mip, const MipPipeline& pipeline, const MipSettings& settings) {
     if (!isCube(work) || !settings.cubemapEdgeFix) {
         return Status::success();
@@ -599,6 +624,14 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
         src.dimension() == TextureDimension::texture3D) {
         return Status(StatusCode::invalidArgument, "resizeImage needs an rgba32Float 2D, array or cube source");
     }
+    std::vector<float> dispersion; // as in generateMipmaps()
+    if (settings.toksvigNormalMap != nullptr) {
+        std::vector<float> normals;
+        CYTEXYR_RETURN_IF_ERROR(loadToksvigNormals(settings, src.width(), src.height(), normals));
+        dispersion.resize(static_cast<std::size_t>(width) * height * 4);
+        resampleVolume(normals.data(), src.width(), src.height(), 1, dispersion.data(), width, height, 1, MipFilter::box,
+                       settings.wrap, simd::kernels(settings.backend), settings.jobs);
+    }
     ImageDesc d = src.desc();
     d.mipLevels = 1;
     Image work;
@@ -621,7 +654,7 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
     std::vector<float> filtered;
     for (std::uint32_t layer = 0; layer < d.layers; ++layer) {
         filtered.assign(result.pixelsF(layer), result.pixelsF(layer) + result.data(layer).size() / 4);
-        pipeline.store(filtered.data(), result.pixelsF(layer), b, layer, nullptr);
+        pipeline.store(filtered.data(), result.pixelsF(layer), b, layer, dispersion.empty() ? nullptr : dispersion.data());
     }
     out = std::move(result);
     return Status::success();
@@ -645,30 +678,8 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
     // Toksvig dispersion chain (box-averaged unit normals, unnormalized), shared by all layers.
     std::vector<std::vector<float>> dispersion;
     if (settings.toksvigNormalMap != nullptr) {
-        const Image& nm = *settings.toksvigNormalMap;
-        if (nm.width() != base.width || nm.height() != base.height || nm.empty() ||
-            isCompressedFormat(nm.format())) {
-            return Status(StatusCode::invalidArgument,
-                          "Toksvig normal map must match the roughness image size");
-        }
-        if (settings.roughnessChannel > 3) {
-            return Status(StatusCode::invalidArgument, "invalid roughness channel");
-        }
-        Image n0;
-        CYTEXYR_RETURN_IF_ERROR(toRgba32f(nm, n0));
-        const std::size_t px0 = static_cast<std::size_t>(base.width) * base.height;
         dispersion.resize(levels);
-        dispersion[0].assign(n0.pixelsF(), n0.pixelsF() + px0 * 4);
-        if (settings.toksvigNormalsUnorm) {
-            for (std::size_t i = 0; i < px0; ++i) {
-                for (int c = 0; c < 3; ++c) {
-                    float& v = dispersion[0][4 * i + static_cast<std::size_t>(c)];
-                    v = v * 2.0f - 1.0f;
-                }
-            }
-        }
-        detail::makeFinite(dispersion[0].data(), px0 * 4);
-        normalizeNormals(dispersion[0].data(), px0);
+        CYTEXYR_RETURN_IF_ERROR(loadToksvigNormals(settings, base.width, base.height, dispersion[0]));
         for (std::uint32_t m = 1; m < levels; ++m) {
             const Extent3D a = image.mipExtent(m - 1);
             const Extent3D b = image.mipExtent(m);

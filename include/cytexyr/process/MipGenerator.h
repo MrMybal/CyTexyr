@@ -85,8 +85,8 @@ struct MipSettings {
                                  CpuBackend backend = CpuBackend::automatic);
 
 /// Resizes mip 0 of every layer of an rgba32Float image (2D, array or cube) as generateMipmaps()
-/// builds a mip: linear light, `clamp`, `alphaWeighting`, alpha coverage and cube edges. Halving the
-/// size gives mip 1. `maxLevels` and the Toksvig settings are not used.
+/// builds a mip: linear light, `clamp`, `alphaWeighting`, unit normals, Toksvig (the map has the size
+/// of `src`), alpha coverage and cube edges. Halving the size gives mip 1. `maxLevels` is not used.
 [[nodiscard]] Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height,
                                  const MipSettings& settings, Image& out);
 

@@ -69,7 +69,7 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   (`cytexyr_cli cook --no-alpha-weight`). Les couches d'alpha constant ne changent pas d'un bit.
   Nouvelle variante de `resizeImage` qui prend un `MipSettings` et réduit toutes les couches comme on
   construit un mip ; `maxDimension` s'en sert, avec la borne, la couverture alpha et les bords de cube
-  des mips (cartes de normales : voir B11). À recuire : les textures `albedo` et `ui` dont l'alpha
+  des mips. À recuire : les textures `albedo` et `ui` dont l'alpha
   varie, et les textures réduites par `maxDimension`.
 
 - **B9** - Textures virtuelles : quand une tuile plus grossière remplace la tuile voulue, l'adresse se
@@ -81,6 +81,11 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
 - **B10** - `maxDimension` donne exactement cette taille au plus grand côté. Une taille sur sept
   sortait trop courte d'un texel (564 réduit à 511 au lieu de 512). L'autre côté est arrondi au texel
   le plus proche, et non plus vers le bas : il peut en gagner un.
+
+- **B11** - `maxDimension` réduit correctement les normales. La carte Toksvig est réduite avec son
+  image, et le relief perdu élargit la rugosité du mip 0 ; cette cuisson échouait. Le mip 0 d'une carte
+  de normales réduite est fait de normales unitaires (longueur moyenne de 0,87 avant sur un relief
+  fin). À recuire : les cartes de normales réduites par `maxDimension`.
 
 ## 0.1.2 (2026-12-16)
 

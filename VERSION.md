@@ -62,7 +62,7 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   premultiplied colors or when alpha is no opacity (`cytexyr_cli cook --no-alpha-weight`). Layers of
   constant alpha do not change by a bit. New `resizeImage` overload that takes `MipSettings` and
   reduces every layer as a mip is built; `maxDimension` uses it, with the clamp, alpha coverage and
-  cube edges of the mips (normal maps: see B11). Cook again: `albedo` and `ui` textures with an alpha
+  cube edges of the mips. Cook again: `albedo` and `ui` textures with an alpha
   that varies, and textures reduced by `maxDimension`.
 
 - **B9** - Virtual textures: when a coarser tile stands in for the one wanted, the address is measured
@@ -73,6 +73,11 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
 - **B10** - `maxDimension` gives the longest side exactly that size. One size in seven came out one
   texel short (564 reduced to 511 instead of 512). The other side is rounded to the nearest texel, no
   longer down, so it can gain one.
+
+- **B11** - `maxDimension` reduces normals properly. A Toksvig map is reduced along with its image and
+  the relief lost widens the roughness of mip 0; that cook failed before. Mip 0 of a reduced normal map
+  is made of unit normals (mean length 0.87 before on fine relief). Cook again: normal maps reduced by
+  `maxDimension`.
 
 ## 0.1.2 (2026-12-16)
 

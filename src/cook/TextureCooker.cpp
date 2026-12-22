@@ -166,6 +166,8 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
         ms.jobs = settings.jobs;
     }
 
+    Image toksvigNormals; // reduced copy, when mip 0 is reduced
+
     // 3. Optional downscale of mip 0.
     if (settings.maxDimension > 0 && std::max(work.width(), work.height()) > settings.maxDimension &&
         work.dimension() != TextureDimension::texture3D) {
@@ -175,31 +177,28 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
         };
         const std::uint32_t nw = reduced(work.width());
         const std::uint32_t nh = reduced(work.height());
-        const bool cube = work.dimension() == TextureDimension::textureCube ||
-                          work.dimension() == TextureDimension::textureCubeArray;
-        Image resized;
-        if (ms.normalMap) {
-            ImageDesc d = work.desc();
-            d.width = nw;
-            d.height = cube ? nw : nh;
-            d.mipLevels = 1;
-            CYTEXYR_RETURN_IF_ERROR(Image::create(d, resized));
-            for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
-                ImageDesc ld = work.desc();
-                ld.dimension = TextureDimension::texture2D;
-                ld.layers = 1;
-                ld.mipLevels = 1;
-                Image one(ld);
-                std::memcpy(one.pixelsF(), work.pixelsF(layer, 0), work.data(layer, 0).size());
-                Image r;
-                CYTEXYR_RETURN_IF_ERROR(resizeImage(one, d.width, d.height, MipFilter::kaiser, ms.wrap, r));
-                std::memcpy(resized.pixelsF(layer, 0), r.pixelsF(), r.data().size());
-            }
-        } else {
-            MipSettings rs = ms; // the reduced mip 0 is built like a mip
-            rs.filter = MipFilter::kaiser;
-            CYTEXYR_RETURN_IF_ERROR(resizeImage(work, nw, cube ? nw : nh, rs, resized));
+        MipSettings rs = ms; // the reduced mip 0 is built like a mip
+        rs.filter = MipFilter::kaiser;
+        const Image* normals = ms.toksvigNormalMap;
+        if (normals != nullptr && normals->width() == nw && normals->height() == nh) {
+            rs.toksvigNormalMap = nullptr; // made for the reduced image: serves the mips below
+        } else if (normals != nullptr) {
+            // The mips below need the normals of the reduced image; what the reduction averages out of
+            // the full ones widens the roughness of mip 0.
+            Image full;
+            CYTEXYR_RETURN_IF_ERROR(toRgba32f(*normals, full));
+            MipSettings ns;
+            ns.filter = MipFilter::box;
+            ns.wrap = ms.wrap;
+            ns.backend = ms.backend;
+            ns.jobs = ms.jobs;
+            ns.normalMap = true;
+            ns.normalsUnorm = ms.toksvigNormalsUnorm;
+            CYTEXYR_RETURN_IF_ERROR(resizeImage(full, nw, nh, ns, toksvigNormals));
+            ms.toksvigNormalMap = &toksvigNormals;
         }
+        Image resized;
+        CYTEXYR_RETURN_IF_ERROR(resizeImage(work, nw, nh, rs, resized));
         work = std::move(resized);
     }
 

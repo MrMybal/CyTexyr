@@ -73,8 +73,10 @@ unchanged. Turn it off (`AlphaWeighting::off`, `--no-alpha-weight`) for premulti
 alpha holds something else than an opacity.
 
 `resizeImage(src, w, h, MipSettings, out)` reduces every layer the way a mip is built (linear light,
-clamp, alpha weighting and coverage, cube edges); halving the size gives mip 1 bit for bit.
-`maxDimension` uses it with the Kaiser filter. The older `resizeImage(src, w, h, filter, wrap, out)`
+clamp, alpha weighting and coverage, unit normals, Toksvig, cube edges); halving the size gives mip 1
+bit for bit. `maxDimension` uses it with the Kaiser filter; the Toksvig map, given at the size of the
+source, is reduced along with the image, and the relief lost on the way widens the roughness of mip 0.
+A map that already has the reduced size is used as is, for the mips below. The older `resizeImage(src, w, h, filter, wrap, out)`
 filters the stored values of layer 0.
 
 ## Normal maps
