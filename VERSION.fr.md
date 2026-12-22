@@ -38,6 +38,10 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   pour ces fichiers, dont `colorSpace` reste `linear`. À recuire : les textures d'albédo et
   d'interface issues de DDS anciens.
 
+- **B7** - `MipStreamer` ne chasse le détail des textures moins importantes que si cela fait assez de
+  place. Sinon le chargement était abandonné mais le détail perdu, relu puis rechassé à chaque mise à
+  jour (6 chargements et 6 évictions par image dans une scène immobile).
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

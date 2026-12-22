@@ -41,7 +41,8 @@ struct MipEviction {
 ///   texture is always drawable.
 /// * Detail is streamed one level at a time, coarse to fine, keeping a contiguous resident
 ///   chain [residentFirstMip, mipCount) (min-LOD clamp friendly).
-/// * Under budget pressure, finer mips of lower-priority textures are evicted first.
+/// * Under budget pressure, finer mips of lower-priority textures are evicted first, and only when
+///   that makes enough room for the load that needs it.
 /// Fully deterministic: the same call sequence always yields the same requests.
 class MipStreamer {
 public:

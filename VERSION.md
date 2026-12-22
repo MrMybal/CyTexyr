@@ -35,6 +35,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   (grey 128 -> 188). API: new `ContainerInfo::colorSpaceStated`, false for these files, whose
   `colorSpace` stays `linear`. Cook again: albedo and ui textures that come from legacy DDS files.
 
+- **B7** - `MipStreamer` only evicts the detail of less important textures when that makes enough room.
+  Otherwise the load was given up but the detail was lost, loaded back and evicted again at every
+  update (6 loads and 6 evictions per frame in a still scene).
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

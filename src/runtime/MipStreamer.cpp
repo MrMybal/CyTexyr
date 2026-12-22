@@ -117,7 +117,24 @@ void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEvic
         Texture& t = m_textures[h];
         const std::uint32_t next = t.residentFirst - 1;
         const std::uint64_t need = t.mipBytes[next];
-        // Make room by evicting finer mips of strictly lower-priority textures.
+        // Make room by evicting finer mips of strictly lower-priority textures, but only when that
+        // is enough: detail evicted for a load that does not happen would be loaded back at the
+        // next update, and evicted again.
+        std::uint64_t reclaimable = 0;
+        if (m_residentBytes + m_pendingBytes + need > m_config.budgetBytes) {
+            for (StreamHandle v = 0; v < m_textures.size(); ++v) {
+                const Texture& tv = m_textures[v];
+                if (v == h || !tv.alive || tv.priority >= t.priority) {
+                    continue;
+                }
+                for (std::uint32_t m = tv.residentFirst; m < tv.tailFirst; ++m) {
+                    reclaimable += tv.mipBytes[m];
+                }
+            }
+        }
+        if (m_residentBytes + m_pendingBytes + need > m_config.budgetBytes + reclaimable) {
+            continue;
+        }
         while (m_residentBytes + m_pendingBytes + need > m_config.budgetBytes) {
             StreamHandle victim = kInvalidStreamHandle;
             for (StreamHandle v = 0; v < m_textures.size(); ++v) {
@@ -135,13 +152,7 @@ void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEvic
                     victim = v;
                 }
             }
-            if (victim == kInvalidStreamHandle) {
-                break;
-            }
             evictFinest(victim, evictions);
-        }
-        if (m_residentBytes + m_pendingBytes + need > m_config.budgetBytes) {
-            continue;
         }
         t.pendingMip = next;
         m_pendingBytes += need;

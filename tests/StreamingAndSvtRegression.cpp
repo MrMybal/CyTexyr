@@ -162,6 +162,80 @@ void testMipStreamer() {
     CYTEXYR_CHECK(streamer.residentBytes() == 0 && streamer.pendingBytes() == 0);
 }
 
+/// Directory of a square BC7 texture, without any file behind it.
+TextureAsset plannedAsset(std::uint32_t size, std::uint32_t tail) {
+    TextureAsset a;
+    a.width = a.height = size;
+    a.mipCount = fullMipCount(size, size);
+    a.format = PixelFormat::bc7Unorm;
+    a.mipTailFirstLevel = tail;
+    for (std::uint32_t m = 0; m < a.mipCount; ++m) {
+        CytexMipEntry e;
+        e.mip = static_cast<std::uint16_t>(m);
+        e.width = e.height = mipExtent(size, m);
+        e.rawSize = e.storedSize = surfaceByteSize(a.format, e.width, e.height);
+        a.mips.push_back(e);
+    }
+    return a;
+}
+
+// An important texture whose next mip cannot fit must not cost the others their detail: they were
+// evicted for nothing, then loaded and evicted again at every frame.
+void testMipStreamerDoesNotThrash() {
+    MipStreamerConfig cfg;
+    cfg.budgetBytes = 10ull << 20;
+    MipStreamer streamer(cfg);
+    const StreamHandle big = streamer.addTexture(plannedAsset(8192, 7));
+    streamer.setDesiredMip(big, 0.0f, 2.0f);
+    std::vector<StreamHandle> small;
+    for (int i = 0; i < 6; ++i) {
+        small.push_back(streamer.addTexture(plannedAsset(1024, 4)));
+        streamer.setDesiredMip(small.back(), 0.0f, 1.0f);
+    }
+    std::vector<MipLoadRequest> loads;
+    std::vector<MipEviction> evictions;
+    std::size_t lateLoads = 0;
+    std::size_t lateEvictions = 0;
+    for (int frame = 0; frame < 200; ++frame) {
+        streamer.update(loads, evictions);
+        CYTEXYR_CHECK(streamer.residentBytes() + streamer.pendingBytes() <= cfg.budgetBytes);
+        for (const MipLoadRequest& r : loads) {
+            streamer.onMipLoaded(r.texture, r.mip);
+        }
+        if (frame >= 100) {
+            lateLoads += loads.size();
+            lateEvictions += evictions.size();
+        }
+    }
+    std::printf("  still scene, frames 100-199: %zu loads, %zu evictions; big texture at mip %u\n", lateLoads, lateEvictions,
+                streamer.residentFirstMip(big));
+    CYTEXYR_CHECK(lateLoads == 0 && lateEvictions == 0);
+    // The big texture took what it could (2048 + 1024 + 512 + 256 + tail), the others share the rest.
+    CYTEXYR_CHECK(streamer.residentFirstMip(big) == 2);
+    std::size_t detailed = 0;
+    for (StreamHandle h : small) {
+        detailed += streamer.residentFirstMip(h) < 4 ? 1u : 0u;
+    }
+    CYTEXYR_CHECK(detailed == small.size());
+
+    // Room that suffices is still taken from the less important ones, and no more than needed.
+    streamer.setBudget(24ull << 20);
+    std::uint64_t evicted = 0;
+    for (int frame = 0; frame < 8; ++frame) {
+        streamer.update(loads, evictions);
+        for (const MipEviction& e : evictions) {
+            CYTEXYR_CHECK(e.texture != big);
+            evicted += e.gpuBytes;
+        }
+        for (const MipLoadRequest& r : loads) {
+            streamer.onMipLoaded(r.texture, r.mip);
+        }
+        CYTEXYR_CHECK(streamer.residentBytes() <= streamer.budgetBytes());
+    }
+    CYTEXYR_CHECK(streamer.residentFirstMip(big) == 1);
+    CYTEXYR_CHECK(evicted > 0 && streamer.residentBytes() + (4ull << 20) > streamer.budgetBytes());
+}
+
 void testSvtBakeAndBorders() {
     for (std::uint32_t tile : {128u, 256u}) {
         for (std::uint32_t border : {4u, 8u}) {
@@ -529,6 +603,7 @@ void testSvtPageTableOddSizes() {
 int main() {
     testMipTailStreaming();
     testMipStreamer();
+    testMipStreamerDoesNotThrash();
     testSvtBakeAndBorders();
     std::vector<std::uint8_t> svtFile;
     CookedTexture svtCooked;
