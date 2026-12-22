@@ -53,7 +53,8 @@ filter has the same problem.
 Weights are computed per destination texel for arbitrary (NPOT) sizes, normalized, separable
 (X, then Y, then Z for volumes) and evaluated by the SIMD kernels (`resampleRowRgba`,
 `weightedSumRows`). `MipWrap::wrap` for tiling textures, `clamp` otherwise. `ValueClamp::automatic`
-clamps every channel to the range of mip 0, removing Lanczos / Kaiser ringing. Each level is
+clamps every channel to the range of mip 0, removing Lanczos / Kaiser ringing (`resizeImage` does the
+same with the range of its source). Each level is
 filtered from the previous one; levels are bit-identical for any backend and job system.
 
 ## Normal maps

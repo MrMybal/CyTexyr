@@ -67,7 +67,8 @@ struct MipSettings {
 [[nodiscard]] Status generateMipmaps(Image& image, const MipSettings& settings = {});
 
 /// Separable resize of mip 0 / layer 0 of an rgba32Float 2D image (same filter definitions,
-/// filtering done on the stored values).
+/// filtering done on the stored values). Every channel stays in the range of the source, as with
+/// `ValueClamp::automatic`.
 [[nodiscard]] Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height,
                                  MipFilter filter, MipWrap wrap, Image& out,
                                  CpuBackend backend = CpuBackend::automatic);

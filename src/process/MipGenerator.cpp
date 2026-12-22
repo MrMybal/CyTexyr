@@ -142,7 +142,25 @@ Taps buildTaps(std::uint32_t srcSize, std::uint32_t dstSize, MipFilter filter, M
     return t;
 }
 
-/// Separable resample of one RGBA float volume (w x h x d) to (w2 x h2 x d2).
+/// Lowest and highest value of every channel.
+struct ChannelRange {
+    float min[4];
+    float max[4];
+
+    ChannelRange() noexcept {
+        std::fill_n(min, 4, std::numeric_limits<float>::max());
+        std::fill_n(max, 4, -std::numeric_limits<float>::max());
+    }
+    void add(const float* rgba, std::size_t pixels) noexcept {
+        for (std::size_t i = 0; i < pixels; ++i) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                min[c] = std::min(min[c], rgba[4 * i + c]);
+                max[c] = std::max(max[c], rgba[4 * i + c]);
+            }
+        }
+    }
+};
+
 void clampRow(float* p, std::size_t floats, const float* lo, const float* hi) noexcept {
     if (lo == nullptr) {
         return;
@@ -154,6 +172,7 @@ void clampRow(float* p, std::size_t floats, const float* lo, const float* hi) no
     }
 }
 
+/// Separable resample of one RGBA float volume (w x h x d) to (w2 x h2 x d2).
 /// `lo` / `hi` (optional, 4 floats): per-channel clamp applied to the output, in parallel.
 void resampleVolume(const float* src, std::uint32_t w, std::uint32_t h, std::uint32_t d,
                     float* dst, std::uint32_t w2, std::uint32_t h2, std::uint32_t d2,
@@ -366,8 +385,10 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
         detail::makeFinite(finite.data(), floats);
         source = finite.data();
     }
+    ChannelRange range; // like a mip: no ringing outside of the source values
+    range.add(source, floats / 4);
     resampleVolume(source, src.width(), src.height(), 1, result.pixelsF(), width, height, 1,
-                   filter, wrap, simd::kernels(backend), nullptr);
+                   filter, wrap, simd::kernels(backend), nullptr, range.min, range.max);
     out = std::move(result);
     return Status::success();
 }
@@ -428,10 +449,7 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
 
     // Linear working copy of the whole chain.
     Image work = image;
-    float rangeMin[4] = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
-                         std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-    float rangeMax[4] = {-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(),
-                         -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+    ChannelRange range;
     std::vector<float> coverageTarget(base.layers, 0.0f);
     for (std::uint32_t layer = 0; layer < base.layers; ++layer) {
         float* p = work.pixelsF(layer, 0);
@@ -451,12 +469,7 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
         if (normalMap) {
             normalizeNormals(p, px);
         }
-        for (std::size_t i = 0; i < px; ++i) {
-            for (int c = 0; c < 4; ++c) {
-                rangeMin[c] = std::min(rangeMin[c], p[4 * i + static_cast<std::size_t>(c)]);
-                rangeMax[c] = std::max(rangeMax[c], p[4 * i + static_cast<std::size_t>(c)]);
-            }
-        }
+        range.add(p, px);
         if (settings.preserveAlphaCoverage) {
             coverageTarget[layer] = measureAlphaCoverage(p, px, settings.alphaCutoff);
         }
@@ -466,8 +479,8 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
     for (int c = 0; c < 4; ++c) {
         switch (settings.clamp) {
         case ValueClamp::automatic:
-            lo[c] = rangeMin[c];
-            hi[c] = rangeMax[c];
+            lo[c] = range.min[c];
+            hi[c] = range.max[c];
             break;
         case ValueClamp::zeroToOne:
             lo[c] = 0.0f;

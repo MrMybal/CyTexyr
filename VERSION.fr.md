@@ -17,6 +17,11 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   donne déjà le compte ; sinon le seuil passe à mi-chemin entre le dernier texel couvert et le
   premier non couvert. À recuire : les textures cuites avec `preserveAlphaCoverage`.
 
+- **B6** - `resizeImage`, donc `maxDimension`, garde chaque canal dans la plage de la source, comme les
+  mips. La réduction d'un HDRI ne laisse plus de texels noirs autour des lumières fortes. Les appels
+  directs à `resizeImage` perdent aussi leurs dépassements. À recuire : les textures réduites par
+  `maxDimension`.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

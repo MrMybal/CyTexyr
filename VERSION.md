@@ -17,6 +17,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   threshold goes halfway between the last covered texel and the first uncovered one. Cook again:
   textures cooked with `preserveAlphaCoverage`.
 
+- **B6** - `resizeImage`, hence `maxDimension`, keeps every channel in the range of the source as the
+  mips do. The reduction of an HDRI no longer leaves black texels around strong lights. Direct
+  `resizeImage` calls lose their overshoot too. Cook again: textures reduced by `maxDimension`.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

@@ -662,6 +662,37 @@ void setTexel(Image& img, std::uint32_t x, std::uint32_t y, float v) {
     p[0] = p[1] = p[2] = v;
 }
 
+// Reducing mip 0 with a sharp filter must not ring below the darkest texel: next to a sun the
+// undershoot was negative, which BC6H stores as black.
+void testResizeStaysInRange() {
+    Image sky = makeSky(1024, 512, 0.5f);
+    for (std::uint32_t y = 100; y < 112; ++y) {
+        for (std::uint32_t x = 300; x < 312; ++x) {
+            setTexel(sky, x, y, 5000.0f);
+        }
+    }
+    for (MipFilter f : kFilters) {
+        for (std::uint32_t size : {512u, 700u, 2048u}) {
+            Image out;
+            CYTEXYR_CHECK(resizeImage(sky, size, size / 2, f, MipWrap::clamp, out).ok());
+            float highest = 0.0f;
+            for (std::size_t i = 0; i < out.data().size() / 16; ++i) {
+                highest = std::max(highest, out.pixelsF()[4 * i]);
+            }
+            CYTEXYR_CHECK(minRed(out, 0, 0) >= 0.5f && highest <= 5000.0f);
+        }
+    }
+    TexCookSettings cook;
+    cook.quality = EncodeQuality::fast;
+    cook.maxDimension = 512;
+    CookedTexture cooked;
+    CYTEXYR_CHECK(cookTexture(sky, cook, cooked).ok());
+    CYTEXYR_CHECK(cooked.image.width() == 512 && cooked.image.height() == 256);
+    Image decoded;
+    CYTEXYR_CHECK(decodeImage(cooked.image, decoded).ok());
+    CYTEXYR_CHECK(minRed(decoded, 0, 0) > 0.25f);
+}
+
 // One infinite texel (a half-float sun that saturated) must not turn into NaN: inf - inf in the
 // negative lobes of a filter, inf * 0 in a bilinear lookup, inf - inf in a color matrix.
 void testNonFiniteSources() {
@@ -744,6 +775,7 @@ int main() {
     testVolumesAndArrays();
     testDeterminismAndParity();
     testResize();
+    testResizeStaysInRange();
     testNonFiniteSources();
     return cytexyr::test::finish("cytexyr_mipmap_toksvig_regression");
 }
