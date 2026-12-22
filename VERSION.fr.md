@@ -26,6 +26,11 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   fin de son lot pouvait entrer dans le suivant avec un ancien numéro : une tâche faite deux fois, et
   un compte de fin jamais atteint. Les hôtes qui ont leur propre `IJobSystem` n'étaient pas touchés.
 
+- **B4** - Un DDS ancien en 32 bits sans masque alpha (`X8R8G8B8`, `X8B8G8R8`) se charge opaque : son
+  octet inutilisé, souvent 0, était lu comme alpha. API : nouveau champ `ContainerInfo::opaqueAlpha`,
+  pour les hôtes qui lisent eux-mêmes les plages d'octets. À recuire : les textures issues de ces
+  fichiers.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

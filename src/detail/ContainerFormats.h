@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // Constants shared by the DDS / KTX2 readers (Runtime) and writers (ImageIo).
@@ -71,6 +72,13 @@ inline constexpr std::uint32_t kDdsDimTexture1D = 2;
 inline constexpr std::uint32_t kDdsDimTexture2D = 3;
 inline constexpr std::uint32_t kDdsDimTexture3D = 4;
 inline constexpr std::uint32_t kDdsMiscTextureCube = 0x4;
+
+/// Fills the unused byte of 32-bit texels stored without alpha.
+inline void setOpaqueAlpha8(std::uint8_t* texels, std::size_t bytes) noexcept {
+    for (std::size_t i = 3; i < bytes; i += 4) {
+        texels[i] = 255;
+    }
+}
 
 [[nodiscard]] constexpr std::uint32_t fourCC(char a, char b, char c, char d) noexcept {
     return static_cast<std::uint32_t>(static_cast<std::uint8_t>(a)) |

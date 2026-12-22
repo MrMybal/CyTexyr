@@ -327,6 +327,9 @@ Status imageFromContainer(IReadSource& source, const ContainerInfo& info, Image&
                 return Status(StatusCode::corruptData, "container subresource size mismatch");
             }
             CYTEXYR_RETURN_IF_ERROR(source.read(s.offset, dst.data(), s.size));
+            if (info.opaqueAlpha) {
+                setOpaqueAlpha8(dst.data(), dst.size());
+            }
         }
     }
     out = std::move(image);

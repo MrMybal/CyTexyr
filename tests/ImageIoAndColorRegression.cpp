@@ -341,6 +341,72 @@ void testContainerRangeReads() {
     CYTEXYR_CHECK(FileReadSource::open(tempDir() / "does_not_exist.ktx2", missing).code() == StatusCode::notFound);
 }
 
+struct LegacyDdsFormat {
+    std::uint32_t flags = 0x40; // DDPF_RGB
+    std::uint32_t fourCc = 0;
+    std::uint32_t bits = 32;
+    std::uint32_t r = 0x00FF0000u, g = 0x0000FF00u, b = 0x000000FFu, a = 0;
+};
+
+/// DDS file without DX10 header, as older tools write it.
+std::vector<std::uint8_t> makeLegacyDds(std::uint32_t w, std::uint32_t h, std::uint32_t mips, const LegacyDdsFormat& f,
+                                        std::span<const std::uint8_t> payload) {
+    std::vector<std::uint8_t> file(128, 0);
+    const auto put = [&](std::size_t at, std::uint32_t v) { std::memcpy(file.data() + at, &v, 4); };
+    put(0, 0x20534444u); // "DDS "
+    put(4, 124);
+    put(8, 0x1007u | (mips > 1 ? 0x20000u : 0u));
+    put(12, h);
+    put(16, w);
+    put(28, mips);
+    put(76, 32);
+    put(80, f.flags);
+    put(84, f.fourCc);
+    put(88, f.bits);
+    put(92, f.r);
+    put(96, f.g);
+    put(100, f.b);
+    put(104, f.a);
+    put(108, 0x1000u);
+    file.insert(file.end(), payload.begin(), payload.end());
+    return file;
+}
+
+// X8R8G8B8 / X8B8G8R8: the fourth byte is unused (often 0), it is not an alpha of 0.
+void testLegacyDdsWithoutAlpha() {
+    std::vector<std::uint8_t> pixels(4 * (16 + 4 + 1));
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        pixels[i] = i % 4 == 3 ? static_cast<std::uint8_t>(i % 3 == 0 ? 0 : 0x5A) : static_cast<std::uint8_t>(20 + i);
+    }
+    for (bool bgr : {true, false}) {
+        for (bool alpha : {false, true}) {
+            LegacyDdsFormat f;
+            f.r = bgr ? 0x00FF0000u : 0x000000FFu;
+            f.b = bgr ? 0x000000FFu : 0x00FF0000u;
+            f.a = alpha ? 0xFF000000u : 0u;
+            f.flags = alpha ? 0x41u : 0x40u;
+            const std::vector<std::uint8_t> file = makeLegacyDds(4, 4, 3, f, pixels);
+            Image img;
+            CYTEXYR_CHECK(loadImageFromMemory(file, img).ok());
+            CYTEXYR_CHECK(img.format() == (bgr ? PixelFormat::bgra8Unorm : PixelFormat::rgba8Unorm));
+            MemoryReadSource source(file.data(), file.size());
+            ContainerInfo info;
+            CYTEXYR_CHECK(readDdsInfo(source, info).ok());
+            std::size_t at = 0;
+            bool same = img.mipLevels() == 3;
+            for (std::uint32_t m = 0; same && m < 3; ++m) {
+                std::vector<std::uint8_t> raw; // the runtime path without `Image`
+                same = readContainerSubresource(source, info, 0, m, raw).ok() && raw.size() == img.data(0, m).size();
+                for (std::size_t i = 0; same && i < raw.size(); ++i, ++at) {
+                    const std::uint8_t wanted = i % 4 == 3 && !alpha ? std::uint8_t{255} : pixels[at];
+                    same = img.data(0, m)[i] == wanted && raw[i] == wanted;
+                }
+            }
+            CYTEXYR_CHECK(same);
+        }
+    }
+}
+
 void testCorruptInputs() {
     ImageDesc d;
     d.dimension = TextureDimension::textureCube;
@@ -793,6 +859,7 @@ int main() {
     testHdrAndExr();
     testContainerRoundTrips();
     testContainerRangeReads();
+    testLegacyDdsWithoutAlpha();
     testCorruptInputs();
     testTransferPrecision();
     testSimdParity();

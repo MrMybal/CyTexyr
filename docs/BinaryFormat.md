@@ -98,3 +98,6 @@ Always written with the DX10 extension header (DXGI format, cube flag, array siz
 dimension). Readers also accept legacy FourCC `DXT1`, `DXT5`, `ATI1`/`BC4U`/`BC4S`,
 `ATI2`/`BC5U`/`BC5S`, D3DFMT float codes and RGBA8 / BGRA8 / L8 / L16 / A8 masks. DDS cannot hold
 ASTC.
+
+* 32-bit masks without alpha (`X8R8G8B8`, `X8B8G8R8`): the fourth byte is unused and often 0. It reads
+  as 255 (`ContainerInfo::opaqueAlpha`).

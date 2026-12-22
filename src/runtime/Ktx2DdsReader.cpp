@@ -62,8 +62,9 @@ ColorSpace defaultColorSpaceForFormat(PixelFormat f) noexcept {
     return isSrgbFormat(f) ? ColorSpace::srgb : ColorSpace::linear;
 }
 
-PixelFormat ddsLegacyFormat(const std::uint8_t* pf, bool& ok) noexcept {
+PixelFormat ddsLegacyFormat(const std::uint8_t* pf, bool& ok, bool& opaqueAlpha) noexcept {
     ok = true;
+    opaqueAlpha = false;
     const std::uint32_t flags = loadU32(pf + 4);
     const std::uint32_t four = loadU32(pf + 8);
     const std::uint32_t bits = loadU32(pf + 12);
@@ -107,6 +108,7 @@ PixelFormat ddsLegacyFormat(const std::uint8_t* pf, bool& ok) noexcept {
         }
     }
     if ((flags & kDdpfRgb) != 0 && bits == 32) {
+        opaqueAlpha = a == 0; // X8R8G8B8, X8B8G8R8
         if (r == 0x000000FFu && g == 0x0000FF00u && b == 0x00FF0000u) {
             return PixelFormat::rgba8Unorm;
         }
@@ -222,7 +224,7 @@ Status readDdsInfo(IReadSource& source, ContainerInfo& out) {
         }
     } else {
         bool ok = false;
-        info.format = ddsLegacyFormat(pf, ok);
+        info.format = ddsLegacyFormat(pf, ok, info.opaqueAlpha);
         if (!ok) {
             return Status(StatusCode::unsupported, "unsupported legacy DDS pixel format");
         }
@@ -411,7 +413,11 @@ Status readContainerSubresource(IReadSource& source, const ContainerInfo& info,
     }
     const ContainerSubresource& s = info.subresource(layer, mip);
     out.resize(static_cast<std::size_t>(s.size));
-    return source.read(s.offset, out.data(), s.size);
+    CYTEXYR_RETURN_IF_ERROR(source.read(s.offset, out.data(), s.size));
+    if (info.opaqueAlpha) {
+        setOpaqueAlpha8(out.data(), out.size());
+    }
+    return Status::success();
 }
 
 } // namespace cytexyr

@@ -41,6 +41,10 @@ struct ContainerInfo {
     TextureUsage usage = TextureUsage::generic;
     /// Index = layer * mipLevels + mip.
     std::vector<ContainerSubresource> subresources;
+    /// The file declares no alpha: the fourth byte of its 32-bit texels is unused (legacy X8R8G8B8
+    /// DDS, often 0). readContainerSubresource() and loadImage() set it to 255; a host that reads
+    /// the byte ranges by itself has to do the same.
+    bool opaqueAlpha = false;
 
     [[nodiscard]] const ContainerSubresource& subresource(std::uint32_t layer,
                                                           std::uint32_t mip) const {

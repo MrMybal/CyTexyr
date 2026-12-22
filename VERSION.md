@@ -25,6 +25,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   the end of its batch could take part in the next one with a stale index: one task run twice, and a
   completion count that never matched. Hosts with their own `IJobSystem` were not concerned.
 
+- **B4** - A legacy 32-bit DDS without alpha mask (`X8R8G8B8`, `X8B8G8R8`) loads opaque: its unused
+  byte, often 0, was read as alpha. API: new `ContainerInfo::opaqueAlpha`, for hosts that read the
+  byte ranges by themselves. Cook again: textures that come from such files.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.
