@@ -160,42 +160,48 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
         CYTEXYR_RETURN_IF_ERROR(convertColorSpace(work, linearColorSpaceOf(outputCs), CpuBackend::automatic));
     }
 
+    MipSettings ms = settings.mips;
+    ms.normalMap = ms.normalMap || usage == TextureUsage::normalMap;
+    if (ms.jobs == nullptr) {
+        ms.jobs = settings.jobs;
+    }
+
     // 3. Optional downscale of mip 0.
     if (settings.maxDimension > 0 && std::max(work.width(), work.height()) > settings.maxDimension &&
         work.dimension() != TextureDimension::texture3D) {
         const float s = static_cast<float>(settings.maxDimension) / static_cast<float>(std::max(work.width(), work.height()));
         const std::uint32_t nw = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(work.width()) * s));
         const std::uint32_t nh = std::max(1u, static_cast<std::uint32_t>(static_cast<float>(work.height()) * s));
-        ImageDesc d = work.desc();
-        d.width = nw;
-        d.height = work.dimension() == TextureDimension::textureCube ||
-                           work.dimension() == TextureDimension::textureCubeArray
-                       ? nw
-                       : nh;
-        d.mipLevels = 1;
+        const bool cube = work.dimension() == TextureDimension::textureCube ||
+                          work.dimension() == TextureDimension::textureCubeArray;
         Image resized;
-        CYTEXYR_RETURN_IF_ERROR(Image::create(d, resized));
-        for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
-            ImageDesc ld = work.desc();
-            ld.dimension = TextureDimension::texture2D;
-            ld.layers = 1;
-            ld.mipLevels = 1;
-            Image one(ld);
-            std::memcpy(one.pixelsF(), work.pixelsF(layer, 0), work.data(layer, 0).size());
-            Image r;
-            CYTEXYR_RETURN_IF_ERROR(resizeImage(one, d.width, d.height, MipFilter::kaiser, settings.mips.wrap, r));
-            std::memcpy(resized.pixelsF(layer, 0), r.pixelsF(), r.data().size());
+        if (ms.normalMap) {
+            ImageDesc d = work.desc();
+            d.width = nw;
+            d.height = cube ? nw : nh;
+            d.mipLevels = 1;
+            CYTEXYR_RETURN_IF_ERROR(Image::create(d, resized));
+            for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
+                ImageDesc ld = work.desc();
+                ld.dimension = TextureDimension::texture2D;
+                ld.layers = 1;
+                ld.mipLevels = 1;
+                Image one(ld);
+                std::memcpy(one.pixelsF(), work.pixelsF(layer, 0), work.data(layer, 0).size());
+                Image r;
+                CYTEXYR_RETURN_IF_ERROR(resizeImage(one, d.width, d.height, MipFilter::kaiser, ms.wrap, r));
+                std::memcpy(resized.pixelsF(layer, 0), r.pixelsF(), r.data().size());
+            }
+        } else {
+            MipSettings rs = ms; // the reduced mip 0 is built like a mip
+            rs.filter = MipFilter::kaiser;
+            CYTEXYR_RETURN_IF_ERROR(resizeImage(work, nw, cube ? nw : nh, rs, resized));
         }
         work = std::move(resized);
     }
 
     // 4. Mips in linear light.
     if (settings.generateMips) {
-        MipSettings ms = settings.mips;
-        ms.normalMap = ms.normalMap || usage == TextureUsage::normalMap;
-        if (ms.jobs == nullptr) {
-            ms.jobs = settings.jobs;
-        }
         CYTEXYR_RETURN_IF_ERROR(generateMipmaps(work, ms));
     }
 

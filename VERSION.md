@@ -56,6 +56,15 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   much coarser; under memory pressure, mips kept by the margin leave first. Behavior change for hosts
   that pass fractional LODs. Integral LODs are applied as before.
 
+- **A1** - Mips weight colors by alpha: what a transparent texel hides no longer tints the visible ones
+  (green leaves 204 on transparent black: 204 at mips 2 and 4 instead of 164 and 149). New setting
+  `MipSettings::alphaWeighting`, on by default for the usages `albedo` and `ui`; turn it off for
+  premultiplied colors or when alpha is no opacity (`cytexyr_cli cook --no-alpha-weight`). Layers of
+  constant alpha do not change by a bit. New `resizeImage` overload that takes `MipSettings` and
+  reduces every layer as a mip is built; `maxDimension` uses it, with the clamp, alpha coverage and
+  cube edges of the mips (normal maps: see B11). Cook again: `albedo` and `ui` textures with an alpha
+  that varies, and textures reduced by `maxDimension`.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

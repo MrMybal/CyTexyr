@@ -662,6 +662,189 @@ void setTexel(Image& img, std::uint32_t x, std::uint32_t y, float v) {
     p[0] = p[1] = p[2] = v;
 }
 
+/// Green (stored value) of the visible parts: average of linear green weighted by alpha.
+double visibleGreen(const Image& img, std::uint32_t mip) {
+    double green = 0.0;
+    double alpha = 0.0;
+    for (std::size_t i = 0; i < img.data(0, mip).size() / 16; ++i) {
+        const float* p = img.pixelsF(0, mip) + 4 * i;
+        green += static_cast<double>(srgbToLinearReference(p[1])) * p[3];
+        alpha += p[3];
+    }
+    return static_cast<double>(linearToSrgbReference(static_cast<float>(green / std::max(alpha, 1e-9))));
+}
+
+bool sameTexels(const Image& a, const Image& b, std::uint32_t mipA, std::uint32_t mipB) {
+    bool same = a.layers() == b.layers() && a.mipExtent(mipA) == b.mipExtent(mipB);
+    for (std::uint32_t layer = 0; same && layer < a.layers(); ++layer) {
+        same = std::memcmp(a.data(layer, mipA).data(), b.data(layer, mipB).data(), a.data(layer, mipA).size()) == 0;
+    }
+    return same;
+}
+
+// What a transparent texel hides must not tint the visible ones: green leaves on transparent black
+// darkened with distance (204 -> 164 at mip 2, 149 at mip 4).
+void testAlphaWeightedColor() {
+    const std::uint32_t n = 256;
+    Image leaves = makeImage(n, n, ColorSpace::srgb, TextureUsage::albedo);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        const bool leaf = (((i % n) / 5 + (i / n) / 5) & 1) != 0;
+        float* p = leaves.pixelsF() + 4 * i;
+        p[0] = p[2] = leaf ? 0.2f : 0.0f;
+        p[1] = leaf ? 0.8f : 0.0f;
+        p[3] = leaf ? 1.0f : 0.0f;
+    }
+    for (std::uint32_t maxDimension : {0u, 100u}) { // mips, then the reduction of mip 0 as well
+        TexCookSettings cook;
+        cook.maxDimension = maxDimension;
+        CookedTexture cooked;
+        CYTEXYR_CHECK(cookTexture(leaves, cook, cooked).ok());
+        Image decoded;
+        CYTEXYR_CHECK(decodeImage(cooked.image, decoded).ok());
+        for (std::uint32_t m : {0u, 2u, 4u}) {
+            const double green = visibleGreen(decoded, m) * 255.0;
+            std::printf("  leaves of green 204, max size %u, mip %u: visible green %.0f\n", maxDimension, m, green);
+            CYTEXYR_CHECK_NEAR(green, 204.0, 3.0);
+        }
+    }
+
+    // One color everywhere, any alpha: the same color in every texel of every mip, invisible ones
+    // included (a bilinear lookup reads them next to the visible ones), ringing filters or not.
+    std::mt19937 rng(23);
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    Image flat = makeImage(n, 128, ColorSpace::linear, TextureUsage::ui);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * 128; ++i) {
+        float* p = flat.pixelsF() + 4 * i;
+        p[0] = 0.25f;
+        p[1] = 0.5f;
+        p[2] = 0.75f;
+        p[3] = (i % n) < 90 ? 0.0f : (uni(rng) < 0.5f ? 0.0f : uni(rng));
+    }
+    for (MipFilter f : kFilters) {
+        for (ValueClamp clamp : {ValueClamp::zeroToOne, ValueClamp::none}) {
+            Image chain = flat;
+            MipSettings s;
+            s.filter = f;
+            s.clamp = clamp;
+            CYTEXYR_CHECK(generateMipmaps(chain, s).ok());
+            float worst = 0.0f;
+            for (std::uint32_t m = 1; m < chain.mipLevels(); ++m) {
+                for (std::size_t i = 0; i < chain.data(0, m).size() / 16; ++i) {
+                    const float* p = chain.pixelsF(0, m) + 4 * i;
+                    worst = std::max({worst, std::fabs(p[0] - 0.25f), std::fabs(p[1] - 0.5f), std::fabs(p[2] - 0.75f)});
+                }
+            }
+            CYTEXYR_CHECK(worst < 2e-3f);
+        }
+    }
+
+    // Visible color is conserved, and an area without any visible texel keeps its own.
+    Image random = makeImage(n, n, ColorSpace::linear, TextureUsage::albedo);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        float* p = random.pixelsF() + 4 * i;
+        const bool hidden = i % n < 128;
+        p[0] = hidden ? 0.9f : 0.1f;
+        p[1] = uni(rng);
+        p[2] = 0.3f;
+        p[3] = hidden ? 0.0f : uni(rng) * uni(rng);
+    }
+    const auto weightedMean = [](const Image& img, std::uint32_t m) {
+        double sum = 0.0;
+        double alpha = 0.0;
+        for (std::size_t i = 0; i < img.data(0, m).size() / 16; ++i) {
+            const float* p = img.pixelsF(0, m) + 4 * i;
+            sum += static_cast<double>(p[1]) * p[3];
+            alpha += p[3];
+        }
+        return sum / alpha;
+    };
+    MipSettings box;
+    box.filter = MipFilter::box;
+    Image chain = random;
+    CYTEXYR_CHECK(generateMipmaps(chain, box).ok());
+    for (std::uint32_t m = 1; m < chain.mipLevels() - 1; ++m) {
+        CYTEXYR_CHECK_NEAR(weightedMean(chain, m), weightedMean(random, 0), 2e-3);
+        CYTEXYR_CHECK_NEAR(chain.pixelsF(0, m)[0], 0.9, 2e-3); // first texel, in the hidden half
+    }
+
+    // Constant alpha, other usages and `off`: not a bit of difference. `on` forces it.
+    const auto mips = [&](Image img, TextureUsage usage, AlphaWeighting weighting) {
+        img.setUsage(usage);
+        MipSettings s;
+        s.alphaWeighting = weighting;
+        CYTEXYR_CHECK(generateMipmaps(img, s).ok());
+        img.setUsage(TextureUsage::albedo);
+        return img;
+    };
+    Image opaque = random;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        opaque.pixelsF()[4 * i + 3] = 1.0f;
+    }
+    const auto equal = [](const Image& a, const Image& b) {
+        bool same = a.mipLevels() == b.mipLevels();
+        for (std::uint32_t m = 0; same && m < a.mipLevels(); ++m) {
+            same = sameTexels(a, b, m, m);
+        }
+        return same;
+    };
+    CYTEXYR_CHECK(equal(mips(opaque, TextureUsage::albedo, AlphaWeighting::on), mips(opaque, TextureUsage::albedo, AlphaWeighting::off)));
+    CYTEXYR_CHECK(equal(mips(random, TextureUsage::generic, AlphaWeighting::automatic), mips(random, TextureUsage::generic, AlphaWeighting::off)));
+    CYTEXYR_CHECK(equal(mips(random, TextureUsage::generic, AlphaWeighting::on), mips(random, TextureUsage::ui, AlphaWeighting::automatic)));
+    CYTEXYR_CHECK(!equal(mips(random, TextureUsage::albedo, AlphaWeighting::automatic), mips(random, TextureUsage::albedo, AlphaWeighting::off)));
+}
+
+// Halving an image with the settings of the mips gives mip 1, bit for bit, on any backend or job
+// system: maxDimension and dropping mips are the same thing.
+void testResizeLikeAMip() {
+    ThreadPoolJobSystem pool(6);
+    std::mt19937 rng(41);
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    struct Case {
+        TextureDimension dimension;
+        std::uint32_t width, height, layers;
+        ColorSpace colorSpace;
+        TextureUsage usage;
+    };
+    const Case cases[] = {{TextureDimension::texture2D, 128, 64, 1, ColorSpace::srgb, TextureUsage::albedo},
+                          {TextureDimension::texture2DArray, 64, 64, 3, ColorSpace::displayP3, TextureUsage::ui},
+                          {TextureDimension::textureCube, 32, 32, 6, ColorSpace::linear, TextureUsage::hdrEnvironment},
+                          {TextureDimension::texture2D, 64, 64, 1, ColorSpace::data, TextureUsage::ormMetallicRoughness}};
+    for (const Case& c : cases) {
+        ImageDesc d;
+        d.dimension = c.dimension;
+        d.format = PixelFormat::rgba32Float;
+        d.width = c.width;
+        d.height = c.height;
+        d.layers = c.layers;
+        d.colorSpace = c.colorSpace;
+        d.usage = c.usage;
+        Image img(d);
+        for (std::uint32_t layer = 0; layer < c.layers; ++layer) {
+            for (std::size_t i = 0; i < img.data(layer).size() / 4; ++i) {
+                img.pixelsF(layer)[i] = uni(rng);
+            }
+        }
+        MipSettings s;
+        s.preserveAlphaCoverage = c.usage == TextureUsage::albedo;
+        s.backend = CpuBackend::scalar;
+        Image chain = img;
+        CYTEXYR_CHECK(generateMipmaps(chain, s).ok());
+        s.backend = CpuBackend::automatic;
+        s.jobs = &pool;
+        Image half;
+        CYTEXYR_CHECK(resizeImage(img, c.width / 2, c.height / 2, s, half).ok());
+        CYTEXYR_CHECK(half.mipLevels() == 1 && half.colorSpace() == c.colorSpace && half.usage() == c.usage);
+        CYTEXYR_CHECK(sameTexels(half, chain, 0, 1));
+    }
+    Image volume;
+    ImageDesc d;
+    d.dimension = TextureDimension::texture3D;
+    d.format = PixelFormat::rgba32Float;
+    d.width = d.height = d.depth = 4;
+    CYTEXYR_CHECK(Image::create(d, volume).ok());
+    CYTEXYR_CHECK(!resizeImage(volume, 2, 2, MipSettings{}, volume).ok());
+}
+
 // Reducing mip 0 with a sharp filter must not ring below the darkest texel: next to a sun the
 // undershoot was negative, which BC6H stores as black.
 void testResizeStaysInRange() {
@@ -776,6 +959,8 @@ int main() {
     testDeterminismAndParity();
     testResize();
     testResizeStaysInRange();
+    testAlphaWeightedColor();
+    testResizeLikeAMip();
     testNonFiniteSources();
     return cytexyr::test::finish("cytexyr_mipmap_toksvig_regression");
 }

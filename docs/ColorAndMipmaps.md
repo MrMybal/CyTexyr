@@ -61,6 +61,22 @@ clamps every channel to the range of mip 0, removing Lanczos / Kaiser ringing (`
 same with the range of its source). Each level is
 filtered from the previous one; levels are bit-identical for any backend and job system.
 
+## Colors and alpha
+
+With `MipSettings::alphaWeighting` (automatic: on for the usages `albedo` and `ui`) a color counts in
+proportion to its alpha: rgb is multiplied by `alpha + 1/4096`, filtered with it, and divided back.
+Transparent texels no longer tint the visible ones, which gave foliage dark fringes at a distance
+(green 204 on transparent black fell to 164 at mip 2). The small constant keeps the colors of areas
+that are transparent throughout. Color and weight go through the same filter, so a texture of one
+color keeps it in every texel, whatever the ringing. Layers of constant alpha skip the step and are
+unchanged. Turn it off (`AlphaWeighting::off`, `--no-alpha-weight`) for premultiplied colors, or when
+alpha holds something else than an opacity.
+
+`resizeImage(src, w, h, MipSettings, out)` reduces every layer the way a mip is built (linear light,
+clamp, alpha weighting and coverage, cube edges); halving the size gives mip 1 bit for bit.
+`maxDimension` uses it with the Kaiser filter. The older `resizeImage(src, w, h, filter, wrap, out)`
+filters the stored values of layer 0.
+
 ## Normal maps
 
 For `TextureUsage::normalMap` (or `MipSettings::normalMap`) vectors are decoded from unorm, filtered

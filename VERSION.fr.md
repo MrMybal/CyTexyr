@@ -62,6 +62,16 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   Le comportement change pour les hôtes qui donnent des niveaux fractionnaires. Les niveaux entiers
   s'appliquent comme avant.
 
+- **A1** - Les mips pondèrent la couleur par l'alpha : ce que cache un texel transparent ne teinte plus
+  les texels visibles (feuilles vertes à 204 sur du noir transparent : 204 aux mips 2 et 4 au lieu de
+  164 et 149). Nouveau réglage `MipSettings::alphaWeighting`, actif par défaut pour les usages `albedo`
+  et `ui` ; à couper pour des couleurs prémultipliées ou quand l'alpha n'est pas une opacité
+  (`cytexyr_cli cook --no-alpha-weight`). Les couches d'alpha constant ne changent pas d'un bit.
+  Nouvelle variante de `resizeImage` qui prend un `MipSettings` et réduit toutes les couches comme on
+  construit un mip ; `maxDimension` s'en sert, avec la borne, la couverture alpha et les bords de cube
+  des mips (cartes de normales : voir B11). À recuire : les textures `albedo` et `ui` dont l'alpha
+  varie, et les textures réduites par `maxDimension`.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

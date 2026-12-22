@@ -30,6 +30,7 @@ int usage() {
         "      --platform pc|android|apple   --quality fast|normal|high\n"
         "      --filter kaiser|box|triangle|lanczos3   --wrap   --no-mips   --max-size N\n"
         "      --alpha-coverage <cutoff>   --toksvig <normal map>   --roughness-channel N\n"
+        "      --no-alpha-weight   albedo / ui whose colors are premultiplied or whose alpha is no opacity\n"
         "      --svt 128|256   --svt-border 4|8   --tail-max N   --threads N\n"
         "  inspect <file>                         Print .cytex / KTX2 / DDS / image metadata\n"
         "  pack-orm <ao|-> <roughness|-> <metallic|-> <out> [cook options]\n"
@@ -76,7 +77,7 @@ struct Args {
 };
 
 bool isFlag(const std::string& name) {
-    return name == "--no-mips" || name == "--wrap" || name == "--alpha";
+    return name == "--no-mips" || name == "--wrap" || name == "--alpha" || name == "--no-alpha-weight";
 }
 
 Args parseArgs(int argc, char** argv, int first) {
@@ -125,6 +126,9 @@ bool parseCookSettings(const Args& a, TexCookSettings& s, TextureUsage& usage, b
     if (a.has("--alpha-coverage")) {
         s.mips.preserveAlphaCoverage = true;
         s.mips.alphaCutoff = static_cast<float>(std::atof(a.get("--alpha-coverage").c_str()));
+    }
+    if (a.has("--no-alpha-weight")) {
+        s.mips.alphaWeighting = AlphaWeighting::off;
     }
     s.mips.roughnessChannel = static_cast<std::uint8_t>(a.getU("--roughness-channel", 1));
     s.svtTileSize = a.getU("--svt", 0);

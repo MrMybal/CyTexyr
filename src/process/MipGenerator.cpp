@@ -339,6 +339,205 @@ bool isCube(const Image& image) noexcept {
            image.dimension() == TextureDimension::textureCubeArray;
 }
 
+/// Weight of the color of a fully transparent texel: enough to keep the colors of transparent areas,
+/// too little to tint a visible texel (0.02 %).
+constexpr float kTransparentWeight = 1.0f / 4096.0f;
+
+/// What generateMipmaps() and the mip-like resizeImage() share: from the stored values of a base
+/// level to linear ones, one filtering step, and back to stored values.
+class MipPipeline {
+public:
+    MipPipeline(const ImageDesc& desc, const MipSettings& settings)
+        : m_settings(settings), m_kernels(simd::kernels(settings.backend)),
+          m_normalMap(settings.normalMap || desc.usage == TextureUsage::normalMap),
+          m_srgb(!m_normalMap && transferFunctionOf(desc.colorSpace) == TransferFunction::srgb &&
+                 desc.colorSpace != ColorSpace::data),
+          m_weighting(!m_normalMap && (settings.alphaWeighting == AlphaWeighting::on ||
+                                       (settings.alphaWeighting == AlphaWeighting::automatic &&
+                                        (desc.usage == TextureUsage::albedo || desc.usage == TextureUsage::ui)))),
+          m_weighted(desc.layers, 0), m_coverageTarget(desc.layers, 0.0f) {}
+
+    [[nodiscard]] bool normalMap() const noexcept {
+        return m_normalMap;
+    }
+
+    /// Turns mip 0 of every layer of `work` into the values to filter, and measures them.
+    void load(Image& work) {
+        ChannelRange range;
+        for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
+            float* p = work.pixelsF(layer, 0);
+            const std::size_t px = work.data(layer, 0).size() / 16;
+            if (m_srgb) {
+                detail::makeFinite(p, px * 4); // the kernels expect finite values
+                m_kernels.decodeSrgbRgba(p, px);
+            }
+            if (m_normalMap && m_settings.normalsUnorm) {
+                for (std::size_t i = 0; i < px; ++i) {
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        p[4 * i + c] = p[4 * i + c] * 2.0f - 1.0f;
+                    }
+                }
+            }
+            detail::makeFinite(p, px * 4);
+            if (m_normalMap) {
+                normalizeNormals(p, px);
+            }
+            ChannelRange own;
+            own.add(p, px);
+            range.add(own.min, 1);
+            range.add(own.max, 1);
+            if (m_settings.preserveAlphaCoverage) {
+                m_coverageTarget[layer] = measureAlphaCoverage(p, px, m_settings.alphaCutoff);
+            }
+            // Constant alpha: every weight would be the same. The values stay exactly as they are.
+            m_weighted[layer] = m_weighting && own.min[3] < own.max[3] ? 1 : 0;
+            if (m_weighted[layer] != 0) {
+                for (std::size_t i = 0; i < px; ++i) {
+                    float* q = p + 4 * i;
+                    q[3] = std::max(q[3], 0.0f);
+                    weightColor(q);
+                }
+            }
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            switch (m_settings.clamp) {
+            case ValueClamp::automatic:
+                m_lo[c] = range.min[c];
+                m_hi[c] = range.max[c];
+                break;
+            case ValueClamp::zeroToOne:
+                m_lo[c] = 0.0f;
+                m_hi[c] = 1.0f;
+                break;
+            case ValueClamp::nonNegative:
+                m_lo[c] = 0.0f;
+                m_hi[c] = std::numeric_limits<float>::max();
+                break;
+            case ValueClamp::none:
+            default:
+                m_lo[c] = -std::numeric_limits<float>::max();
+                m_hi[c] = std::numeric_limits<float>::max();
+                break;
+            }
+        }
+    }
+
+    /// One level from another, both in the form load() gives.
+    void filter(const float* src, const Extent3D& a, float* dst, const Extent3D& b, std::uint32_t layer) const {
+        const bool weighted = m_weighted[layer] != 0;
+        const bool clampHere = !m_normalMap && !weighted;
+        resampleVolume(src, a.width, a.height, a.depth, dst, b.width, b.height, b.depth, m_settings.filter,
+                       m_settings.wrap, m_kernels, m_settings.jobs, clampHere ? m_lo : nullptr, clampHere ? m_hi : nullptr);
+        if (weighted) {
+            clampWeighted(src, a, dst, b);
+        }
+        if (m_normalMap) {
+            normalizeNormals(dst, static_cast<std::size_t>(b.width) * b.height * b.depth);
+        }
+    }
+
+    /// Filtered values -> stored values. `normals`: unnormalized averages for Toksvig, or nullptr.
+    void store(const float* filtered, float* out, const Extent3D& e, std::uint32_t layer, const float* normals) const {
+        const std::size_t px = static_cast<std::size_t>(e.width) * e.height * e.depth;
+        std::memcpy(out, filtered, px * 16);
+        if (m_weighted[layer] != 0) {
+            for (std::size_t i = 0; i < px; ++i) {
+                float* q = out + 4 * i;
+                const float w = q[3] + kTransparentWeight;
+                for (std::size_t c = 0; w != 0.0f && c < 3; ++c) {
+                    q[c] = std::clamp(q[c] / w, m_lo[c], m_hi[c]);
+                }
+            }
+        }
+        if (m_settings.preserveAlphaCoverage) {
+            const float scale = findCoverageScale(out, px, m_settings.alphaCutoff, m_coverageTarget[layer]);
+            for (std::size_t i = 0; i < px; ++i) {
+                out[4 * i + 3] = std::min(1.0f, out[4 * i + 3] * scale);
+            }
+        }
+        if (normals != nullptr) {
+            const std::size_t c = m_settings.roughnessChannel;
+            const std::size_t sliceTexels = static_cast<std::size_t>(e.width) * e.height;
+            for (std::size_t i = 0; i < px; ++i) {
+                const float* n = normals + 4 * (i % sliceTexels);
+                const float r = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                out[4 * i + c] = toksvigRoughness(out[4 * i + c], r, m_settings.toksvigStrength);
+            }
+        }
+        if (m_normalMap && m_settings.normalsUnorm) {
+            for (std::size_t i = 0; i < px; ++i) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    out[4 * i + c] = out[4 * i + c] * 0.5f + 0.5f;
+                }
+            }
+        }
+        if (m_srgb) {
+            m_kernels.encodeSrgbRgba(out, px);
+        }
+    }
+
+private:
+    static void weightColor(float* q) noexcept {
+        const float w = q[3] + kTransparentWeight;
+        q[0] *= w;
+        q[1] *= w;
+        q[2] *= w;
+    }
+
+    /// Clamps the color and the alpha of freshly filtered weighted texels. Color and weight went
+    /// through the same filter, ringing included, so their ratio is a sound color even where the
+    /// weight is negative; where it vanishes, the nearest source texel gives the color.
+    void clampWeighted(const float* src, const Extent3D& a, float* dst, const Extent3D& b) const {
+        parallelForRange(m_settings.jobs, b.height * b.depth, 16, [&](std::uint32_t begin, std::uint32_t end) {
+            for (std::uint32_t row = begin; row < end; ++row) {
+                const std::uint32_t z = row / b.height;
+                const std::uint32_t y = row % b.height;
+                const std::size_t sourceRow = static_cast<std::size_t>(nearest(z, b.depth, a.depth)) * a.height + nearest(y, b.height, a.height);
+                for (std::uint32_t x = 0; x < b.width; ++x) {
+                    float* q = dst + (static_cast<std::size_t>(row) * b.width + x) * 4;
+                    const float* from = q;
+                    if (std::fabs(q[3] + kTransparentWeight) < kTransparentWeight * 0.125f) {
+                        from = src + (sourceRow * a.width + nearest(x, b.width, a.width)) * 4;
+                    }
+                    const float w = from[3] + kTransparentWeight;
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        q[c] = std::clamp(from[c] / w, m_lo[c], m_hi[c]);
+                    }
+                    q[3] = std::clamp(q[3], m_lo[3], m_hi[3]);
+                    weightColor(q);
+                }
+            }
+        });
+    }
+
+    static std::uint32_t nearest(std::uint32_t i, std::uint32_t size, std::uint32_t sourceSize) noexcept {
+        return static_cast<std::uint32_t>((2ull * i + 1ull) * sourceSize / (2ull * size));
+    }
+
+    const MipSettings& m_settings;
+    const simd::KernelTable& m_kernels;
+    bool m_normalMap;
+    bool m_srgb;
+    bool m_weighting;
+    std::vector<std::uint8_t> m_weighted; // per layer: colors multiplied by alpha + kTransparentWeight
+    std::vector<float> m_coverageTarget;  // per layer
+    float m_lo[4]{};
+    float m_hi[4]{};
+};
+
+Status fixFilteredEdges(Image& work, std::uint32_t mip, const MipPipeline& pipeline, const MipSettings& settings) {
+    if (!isCube(work) || !settings.cubemapEdgeFix) {
+        return Status::success();
+    }
+    CYTEXYR_RETURN_IF_ERROR(fixCubemapEdges(work, mip));
+    if (pipeline.normalMap()) {
+        for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
+            normalizeNormals(work.pixelsF(layer, mip), work.data(layer, mip).size() / 16);
+        }
+    }
+    return Status::success();
+}
+
 } // namespace
 
 float mipFilterKernel(MipFilter filter, float x) noexcept {
@@ -393,6 +592,41 @@ Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, 
     return Status::success();
 }
 
+Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height, const MipSettings& settings,
+                   Image& out) {
+    CYTEXYR_TRACE_SCOPE("CyTexyr::resizeImage");
+    if (src.format() != PixelFormat::rgba32Float || src.empty() || width == 0 || height == 0 ||
+        src.dimension() == TextureDimension::texture3D) {
+        return Status(StatusCode::invalidArgument, "resizeImage needs an rgba32Float 2D, array or cube source");
+    }
+    ImageDesc d = src.desc();
+    d.mipLevels = 1;
+    Image work;
+    CYTEXYR_RETURN_IF_ERROR(Image::create(d, work));
+    for (std::uint32_t layer = 0; layer < d.layers; ++layer) {
+        std::memcpy(work.pixelsF(layer), src.pixelsF(layer), work.data(layer).size());
+    }
+    d.width = width;
+    d.height = height;
+    Image result;
+    CYTEXYR_RETURN_IF_ERROR(Image::create(d, result));
+    MipPipeline pipeline(d, settings);
+    pipeline.load(work);
+    const Extent3D a{src.width(), src.height(), 1};
+    const Extent3D b{width, height, 1};
+    for (std::uint32_t layer = 0; layer < d.layers; ++layer) {
+        pipeline.filter(work.pixelsF(layer), a, result.pixelsF(layer), b, layer);
+    }
+    CYTEXYR_RETURN_IF_ERROR(fixFilteredEdges(result, 0, pipeline, settings));
+    std::vector<float> filtered;
+    for (std::uint32_t layer = 0; layer < d.layers; ++layer) {
+        filtered.assign(result.pixelsF(layer), result.pixelsF(layer) + result.data(layer).size() / 4);
+        pipeline.store(filtered.data(), result.pixelsF(layer), b, layer, nullptr);
+    }
+    out = std::move(result);
+    return Status::success();
+}
+
 Status generateMipmaps(Image& image, const MipSettings& settings) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::generateMipmaps");
     if (image.format() != PixelFormat::rgba32Float) {
@@ -405,11 +639,8 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
     if (levels == 1) {
         return Status::success();
     }
-    const bool normalMap = settings.normalMap || base.usage == TextureUsage::normalMap;
-    const bool srgb = !normalMap && transferFunctionOf(base.colorSpace) == TransferFunction::srgb &&
-                      base.colorSpace != ColorSpace::data;
     const simd::KernelTable& k = simd::kernels(settings.backend);
-    const bool cube = isCube(image);
+    MipPipeline pipeline(base, settings);
 
     // Toksvig dispersion chain (box-averaged unit normals, unnormalized), shared by all layers.
     std::vector<std::vector<float>> dispersion;
@@ -449,107 +680,18 @@ Status generateMipmaps(Image& image, const MipSettings& settings) {
 
     // Linear working copy of the whole chain.
     Image work = image;
-    ChannelRange range;
-    std::vector<float> coverageTarget(base.layers, 0.0f);
-    for (std::uint32_t layer = 0; layer < base.layers; ++layer) {
-        float* p = work.pixelsF(layer, 0);
-        const std::size_t px = work.data(layer, 0).size() / 16;
-        if (srgb) {
-            detail::makeFinite(p, px * 4); // the kernels expect finite values
-            k.decodeSrgbRgba(p, px);
-        }
-        if (normalMap && settings.normalsUnorm) {
-            for (std::size_t i = 0; i < px; ++i) {
-                for (int c = 0; c < 3; ++c) {
-                    p[4 * i + static_cast<std::size_t>(c)] = p[4 * i + static_cast<std::size_t>(c)] * 2.0f - 1.0f;
-                }
-            }
-        }
-        detail::makeFinite(p, px * 4);
-        if (normalMap) {
-            normalizeNormals(p, px);
-        }
-        range.add(p, px);
-        if (settings.preserveAlphaCoverage) {
-            coverageTarget[layer] = measureAlphaCoverage(p, px, settings.alphaCutoff);
-        }
-    }
-    float lo[4];
-    float hi[4];
-    for (int c = 0; c < 4; ++c) {
-        switch (settings.clamp) {
-        case ValueClamp::automatic:
-            lo[c] = range.min[c];
-            hi[c] = range.max[c];
-            break;
-        case ValueClamp::zeroToOne:
-            lo[c] = 0.0f;
-            hi[c] = 1.0f;
-            break;
-        case ValueClamp::nonNegative:
-            lo[c] = 0.0f;
-            hi[c] = std::numeric_limits<float>::max();
-            break;
-        case ValueClamp::none:
-        default:
-            lo[c] = -std::numeric_limits<float>::max();
-            hi[c] = std::numeric_limits<float>::max();
-            break;
-        }
-    }
-
+    pipeline.load(work);
     for (std::uint32_t m = 1; m < levels; ++m) {
         const Extent3D a = image.mipExtent(m - 1);
         const Extent3D b = image.mipExtent(m);
-        const std::size_t px = static_cast<std::size_t>(b.width) * b.height * b.depth;
         for (std::uint32_t layer = 0; layer < base.layers; ++layer) {
-            float* dst = work.pixelsF(layer, m);
-            resampleVolume(work.pixelsF(layer, m - 1), a.width, a.height, a.depth, dst, b.width,
-                           b.height, b.depth, settings.filter, settings.wrap, k, settings.jobs,
-                           normalMap ? nullptr : lo, normalMap ? nullptr : hi);
-            if (normalMap) {
-                normalizeNormals(dst, px);
-            }
+            pipeline.filter(work.pixelsF(layer, m - 1), a, work.pixelsF(layer, m), b, layer);
         }
-        if (cube && settings.cubemapEdgeFix) {
-            CYTEXYR_RETURN_IF_ERROR(fixCubemapEdges(work, m));
-            if (normalMap) {
-                for (std::uint32_t layer = 0; layer < base.layers; ++layer) {
-                    normalizeNormals(work.pixelsF(layer, m), px);
-                }
-            }
-        }
+        CYTEXYR_RETURN_IF_ERROR(fixFilteredEdges(work, m, pipeline, settings));
         // Output stage: derived from the linear chain, never fed back into it.
         for (std::uint32_t layer = 0; layer < base.layers; ++layer) {
-            float* out = image.pixelsF(layer, m);
-            std::memcpy(out, work.pixelsF(layer, m), px * 16);
-            if (settings.preserveAlphaCoverage) {
-                const float scale = findCoverageScale(out, px, settings.alphaCutoff, coverageTarget[layer]);
-                for (std::size_t i = 0; i < px; ++i) {
-                    out[4 * i + 3] = std::min(1.0f, out[4 * i + 3] * scale);
-                }
-            }
-            if (!dispersion.empty()) {
-                const float* nrm = dispersion[m].data();
-                const std::size_t c = settings.roughnessChannel;
-                const std::size_t sliceTexels = static_cast<std::size_t>(b.width) * b.height;
-                for (std::size_t i = 0; i < px; ++i) {
-                    const float* n = nrm + 4 * (i % sliceTexels);
-                    const float r = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                    out[4 * i + c] = toksvigRoughness(out[4 * i + c], r, settings.toksvigStrength);
-                }
-            }
-            if (normalMap && settings.normalsUnorm) {
-                for (std::size_t i = 0; i < px; ++i) {
-                    for (int c = 0; c < 3; ++c) {
-                        float& v = out[4 * i + static_cast<std::size_t>(c)];
-                        v = v * 0.5f + 0.5f;
-                    }
-                }
-            }
-            if (srgb) {
-                k.encodeSrgbRgba(out, px);
-            }
+            pipeline.store(work.pixelsF(layer, m), image.pixelsF(layer, m), b, layer,
+                           dispersion.empty() ? nullptr : dispersion[m].data());
         }
     }
     return Status::success();
