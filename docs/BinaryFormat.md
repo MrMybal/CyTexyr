@@ -80,9 +80,12 @@ without any format change.
 ## Validation performed by readers
 
 Magic, major version, extents (<= 65536), mip count (<= 17 and <= full chain), enum ranges,
+dimension consistent with layers, depth and faces (a cube has six square ones), tiled mips only with
+a tile size,
 directory size, every entry range inside the file, entry extents / raw sizes consistent with the
 format, tail entries inside the tail range, SVT tiles inside the tiled mips. Hostile files fail with
 `StatusCode::corruptData` instead of reading out of bounds (fuzzed in the regression tests).
+`loadImage` also checks that the file is large enough for the image it announces before allocating it.
 
 ## KTX2 mapping (`saveImage(..., ktx2)` / `readKtx2Info`)
 

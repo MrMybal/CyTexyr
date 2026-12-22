@@ -1,5 +1,8 @@
 #pragma once
 
+#include "cytexyr/core/PixelFormat.h"
+#include "cytexyr/core/Types.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -91,5 +94,24 @@ inline void setOpaqueAlpha8(std::uint8_t* texels, std::size_t bytes) noexcept {
 inline constexpr std::uint32_t kMaxDimension = 65536;
 inline constexpr std::uint32_t kMaxLayers = 65536;
 inline constexpr std::uint32_t kMaxMips = 17;
+
+/// Whether the layers, the depth and the shape of a texture agree with its dimension (the rules of
+/// `Image`). The runtime is told a cube has six square faces: it must be true.
+[[nodiscard]] constexpr bool dimensionAgrees(TextureDimension dimension, const Extent3D& extent, std::uint32_t layers) noexcept {
+    switch (dimension) {
+    case TextureDimension::texture2D:
+        return layers == 1 && extent.depth == 1;
+    case TextureDimension::texture2DArray:
+        return extent.depth == 1;
+    case TextureDimension::textureCube:
+        return layers == 6 && extent.depth == 1 && extent.width == extent.height;
+    case TextureDimension::textureCubeArray:
+        return layers % 6 == 0 && extent.depth == 1 && extent.width == extent.height;
+    case TextureDimension::texture3D:
+        return layers == 1;
+    default:
+        return false;
+    }
+}
 
 } // namespace cytexyr::detail

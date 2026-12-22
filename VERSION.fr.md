@@ -93,6 +93,14 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   `fixCubemapEdges` font la moyenne en lumière linéaire pour les images qui ont la courbe sRGB (damier
   noir et blanc : 0,735 au lieu de 0,50). Les environnements HDR linéaires ne changent pas.
 
+- **B13** - `CytexReader` : `readMip`, `readSvtTile` et `tailSubresource` sur un lecteur non ouvert
+  rendent une erreur au lieu de planter. `loadImage` compare l'image annoncée à la taille du fichier
+  `.cytex` avant de l'allouer (176 octets pouvaient demander plus de 1 Gio). `readCytexAsset`,
+  `readKtx2Info` et `readDdsInfo` refusent une dimension en désaccord avec les couches, la profondeur
+  ou la forme des faces (un cube d'une couche passait), et `readCytexAsset` un mip en tuiles dans un
+  fichier sans taille de tuile (c'était une division par zéro). Les fichiers écrits par CyTexyr ne
+  sont pas concernés.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

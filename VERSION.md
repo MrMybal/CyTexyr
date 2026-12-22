@@ -85,6 +85,13 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   average images with the sRGB curve in linear light (black and white checkerboard: 0.735 instead of
   0.50). Linear HDR environments do not change.
 
+- **B13** - `CytexReader`: `readMip`, `readSvtTile` and `tailSubresource` on a reader that is not open
+  return an error instead of crashing. `loadImage` compares the announced image with the size of the
+  `.cytex` file before allocating it (176 bytes could ask for more than 1 GiB). `readCytexAsset`,
+  `readKtx2Info` and `readDdsInfo` reject a dimension that does not agree with the layers, the depth or
+  the shape of the faces (a cube of one layer was accepted), and `readCytexAsset` a tiled mip in a
+  file without tile size (it was divided by zero). Files written by CyTexyr are not affected.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

@@ -383,6 +383,17 @@ Status imageFromCytex(IReadSource& source, Image& out) {
     desc.mipLevels = a.mipCount;
     desc.colorSpace = a.colorSpace;
     desc.usage = a.usage;
+    // Payloads are raw here and a tile holds more than its part of the mip, so the image cannot be
+    // larger than the file. Checked before it is allocated: a few bytes can announce gigabytes.
+    std::uint64_t remaining = source.size();
+    for (std::uint32_t m = 0; m < a.mipCount; ++m) {
+        const Extent3D e = mipExtent3D(Extent3D{a.width, a.height, a.depth}, m);
+        std::uint64_t bytes = 0;
+        if (!checkedMul(surfaceByteSize(a.format, e.width, e.height, e.depth), a.layers, bytes) || bytes > remaining) {
+            return Status(StatusCode::corruptData, ".cytex file smaller than the image it announces");
+        }
+        remaining -= bytes;
+    }
     Image image;
     CYTEXYR_RETURN_IF_ERROR(Image::create(desc, image));
     std::vector<std::uint8_t> bytes;

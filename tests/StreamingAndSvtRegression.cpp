@@ -8,10 +8,13 @@
 #include "TestHarness.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
+#include <new>
 #include <random>
 #include <utility>
 #include <vector>
@@ -19,6 +22,40 @@
 using namespace cytexyr;
 
 namespace {
+
+std::atomic<std::size_t> gLargestAllocation{0};
+
+} // namespace
+
+// Replaced to see what a lying file makes the readers allocate.
+void* operator new(std::size_t size) {
+    std::size_t largest = gLargestAllocation.load();
+    while (size > largest && !gLargestAllocation.compare_exchange_weak(largest, size)) {
+    }
+    if (void* p = std::malloc(size == 0 ? 1 : size)) {
+        return p;
+    }
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    std::free(p);
+}
+
+namespace {
+
+Image makeSource(const ImageDesc& desc) {
+    Image image(desc);
+    for (std::uint32_t layer = 0; layer < image.layers(); ++layer) {
+        std::uint32_t value = layer * 31;
+        for (std::uint8_t& byte : image.data(layer)) {
+            byte = static_cast<std::uint8_t>(value += 7);
+        }
+    }
+    return image;
+}
 
 Image makeAlbedo(std::uint32_t w, std::uint32_t h, std::uint32_t seed) {
     ImageDesc d;
@@ -950,6 +987,131 @@ void testSvtTranslateFromCoarserTiles() {
     }
 }
 
+/// Every call on a reader that was never opened, or failed to open, gives an error.
+void testCytexReaderNotOpen() {
+    CytexReader reader;
+    std::vector<std::uint8_t> bytes;
+    for (int k = 0; k < 2; ++k) {
+        CYTEXYR_CHECK(!reader.isOpen());
+        CYTEXYR_CHECK(!reader.readMip(0, 0, bytes).ok());
+        CYTEXYR_CHECK(!reader.readMipTail(bytes).ok());
+        CYTEXYR_CHECK(!reader.readSvtTile(0, bytes).ok());
+        CYTEXYR_CHECK(!reader.verifyContentHash().ok());
+        CYTEXYR_CHECK(reader.tailSubresource({}, 0, 0).empty());
+        CYTEXYR_CHECK(reader.findSvtTile(0, 0, 0, 0) == 0xFFFFFFFFu);
+        const std::vector<std::uint8_t> garbage(256, 7);
+        MemoryReadSource source(garbage.data(), garbage.size());
+        CYTEXYR_CHECK(!reader.open(source).ok());
+    }
+}
+
+template <class T>
+void patch(std::vector<std::uint8_t>& file, std::size_t offset, T value) {
+    std::memcpy(file.data() + offset, &value, sizeof(value));
+}
+
+// Headers that promise more than the file holds, or contradict themselves.
+void testLyingCytexHeaders() {
+    // 176 bytes that announce 8192 x 8192 rgba32f in tiles, without a single tile: more than 1 GiB
+    // was allocated and cleared before the error.
+    constexpr std::uint16_t kMips = 2;
+    constexpr std::uint32_t kDirectory = 32 + 40 * kMips;
+    std::vector<std::uint8_t> liar(64 + kDirectory, 0);
+    std::memcpy(liar.data(), kCytexMagic, 8);
+    patch(liar, 8, std::uint16_t{1});
+    patch(liar, 12, 8192u);
+    patch(liar, 16, 8192u);
+    patch(liar, 20, 1u);
+    patch(liar, 24, 1u);
+    patch(liar, 28, kMips);
+    patch(liar, 30, kMips); // no mip in the tail
+    patch(liar, 32, static_cast<std::uint32_t>(PixelFormat::rgba32Float));
+    patch(liar, 40, std::uint16_t{128});
+    patch(liar, 42, std::uint16_t{4});
+    patch(liar, 56, kDirectory);
+    patch(liar, 60, static_cast<std::uint32_t>(kCytexFlagSvt));
+    patch(liar, 64, static_cast<std::uint64_t>(liar.size()));
+    patch(liar, 80, static_cast<std::uint64_t>(liar.size()));
+    patch(liar, 88, std::uint32_t{kMips});
+    for (std::uint16_t m = 0; m < kMips; ++m) {
+        const std::size_t entry = 96 + 40u * m;
+        patch(liar, entry + 24, 8192u >> m);
+        patch(liar, entry + 28, 8192u >> m);
+        patch(liar, entry + 32, 1u);
+        patch(liar, entry + 36, m);
+        patch(liar, entry + 38, static_cast<std::uint16_t>(kCytexEntryTiled));
+    }
+    Image image;
+    gLargestAllocation = 0;
+    const Status status = loadImageFromMemory(liar, image);
+    std::printf("  %zu bytes that announce 8192 x 8192: %s, largest allocation %zu bytes\n", liar.size(),
+                status.message().c_str(), gLargestAllocation.load());
+    CYTEXYR_CHECK(status.code() == StatusCode::corruptData && image.empty());
+    CYTEXYR_CHECK(gLargestAllocation < 65536);
+
+    // A mip said to be in tiles, in a file that has no tile size (it was divided by zero).
+    ImageDesc d;
+    d.format = PixelFormat::rgba8Unorm;
+    d.width = d.height = 256;
+    d.colorSpace = ColorSpace::data;
+    d.usage = TextureUsage::generic;
+    TexCookSettings raw;
+    raw.format = PixelFormat::rgba8Unorm;
+    const auto cookedFile = [&](const ImageDesc& desc) {
+        CookedTexture cooked;
+        CYTEXYR_CHECK(cookTexture(makeSource(desc), raw, cooked).ok());
+        std::vector<std::uint8_t> file;
+        CYTEXYR_CHECK(writeCookedCytex(cooked, raw, file).ok());
+        return file;
+    };
+    const auto readable = [](const std::vector<std::uint8_t>& file) {
+        MemoryReadSource source(file.data(), file.size());
+        TextureAsset asset;
+        return readCytexAsset(source, asset).ok();
+    };
+    const std::vector<std::uint8_t> good = cookedFile(d);
+    CYTEXYR_CHECK(readable(good) && loadImageFromMemory(good, image).ok());
+    std::vector<std::uint8_t> bad = good;
+    patch(bad, 96 + 8, std::uint64_t{0});
+    patch(bad, 96 + 16, std::uint64_t{0});
+    patch(bad, 96 + 38, static_cast<std::uint16_t>(kCytexEntryTiled));
+    CYTEXYR_CHECK(!readable(bad));
+    CYTEXYR_CHECK(!loadImageFromMemory(bad, image).ok());
+
+    // The dimension must agree with the layers, the depth and the shape of the faces.
+    const auto asDimension = [](std::vector<std::uint8_t> file, TextureDimension dimension) {
+        file[37] = static_cast<std::uint8_t>(dimension);
+        return file;
+    };
+    CYTEXYR_CHECK(readable(asDimension(good, TextureDimension::texture2DArray)));
+    CYTEXYR_CHECK(!readable(asDimension(good, TextureDimension::textureCube))); // a cube of one layer
+    CYTEXYR_CHECK(!readable(asDimension(good, TextureDimension::textureCubeArray)));
+    d.dimension = TextureDimension::texture2DArray;
+    d.width = d.height = 16;
+    d.layers = 12;
+    const std::vector<std::uint8_t> twelve = cookedFile(d);
+    CYTEXYR_CHECK(readable(twelve) && readable(asDimension(twelve, TextureDimension::textureCubeArray)));
+    CYTEXYR_CHECK(!readable(asDimension(twelve, TextureDimension::textureCube)));
+    CYTEXYR_CHECK(!readable(asDimension(twelve, TextureDimension::texture2D)));
+    CYTEXYR_CHECK(!readable(asDimension(twelve, TextureDimension::texture3D)));
+    d.height = 8;
+    d.layers = 6;
+    const std::vector<std::uint8_t> oblong = cookedFile(d);
+    CYTEXYR_CHECK(readable(oblong) && !readable(asDimension(oblong, TextureDimension::textureCube)));
+
+    // Same for the cubes of KTX2 files.
+    d.dimension = TextureDimension::textureCube;
+    d.height = 16;
+    std::vector<std::uint8_t> cube;
+    CYTEXYR_CHECK(saveImageToMemory(makeSource(d), ImageFileFormat::ktx2, cube).ok());
+    for (std::uint32_t height : {16u, 8u}) {
+        patch(cube, 24, height);
+        MemoryReadSource source(cube.data(), cube.size());
+        ContainerInfo info;
+        CYTEXYR_CHECK(readKtx2Info(source, info).ok() == (height == 16));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -967,5 +1129,7 @@ int main() {
     testSvtPageTable();
     testSvtPageTableOddSizes();
     testSvtTranslateFromCoarserTiles();
+    testCytexReaderNotOpen();
+    testLyingCytexHeaders();
     return cytexyr::test::finish("cytexyr_streaming_svt_regression");
 }

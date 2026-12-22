@@ -44,6 +44,9 @@ Status validateCommon(const ContainerInfo& info) {
     if (info.layers == 0 || info.layers > kMaxLayers) {
         return corrupt("invalid layer count");
     }
+    if (!dimensionAgrees(info.dimension, info.extent, info.layers)) {
+        return corrupt("texture dimension, extent and layers do not agree");
+    }
     if (info.mipLevels == 0 || info.mipLevels > kMaxMips ||
         info.mipLevels > fullMipCount(info.extent.width, info.extent.height, info.extent.depth)) {
         return corrupt("invalid mip count");
