@@ -10,6 +10,13 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   or magnitudes above 1e18, as +-65504. Mip 0 of `generateMipmaps` is still kept as is. Cook again:
   HDR images with infinite texels.
 
+- **B3** - `preserveAlphaCoverage` no longer thins foliage. Among the alpha scales that give the wanted
+  texel count it kept the smallest, which brought opaque texels down to the cutoff: with hard 0 / 1
+  alpha every mip came out at 0.5 and bilinear filtering lost the edges (50 % -> 44 % -> 38 % on
+  16-pixel stripes). Alpha is now left alone when it already gives the count, otherwise the
+  threshold goes halfway between the last covered texel and the first uncovered one. Cook again:
+  textures cooked with `preserveAlphaCoverage`.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

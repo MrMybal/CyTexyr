@@ -331,6 +331,102 @@ void testToksvig() {
     CYTEXYR_CHECK(!generateMipmaps(ormBad, s).ok());
 }
 
+/// Fraction of the surface that passes the alpha test on screen: bilinear lookups, 4x4 per texel.
+float visibleCoverage(const Image& img, std::uint32_t mip, float cutoff) {
+    const Extent3D e = img.mipExtent(mip);
+    const float* p = img.pixelsF(0, mip);
+    const auto alpha = [&](long long x, long long y) {
+        const auto cx = static_cast<std::size_t>(std::clamp<long long>(x, 0, e.width - 1));
+        const auto cy = static_cast<std::size_t>(std::clamp<long long>(y, 0, e.height - 1));
+        return p[(cy * e.width + cx) * 4 + 3];
+    };
+    std::size_t covered = 0;
+    for (std::uint32_t y = 0; y < e.height * 4; ++y) {
+        for (std::uint32_t x = 0; x < e.width * 4; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) / 4.0f - 0.5f;
+            const float fy = (static_cast<float>(y) + 0.5f) / 4.0f - 0.5f;
+            const auto x0 = static_cast<long long>(std::floor(fx));
+            const auto y0 = static_cast<long long>(std::floor(fy));
+            const float tx = fx - static_cast<float>(x0);
+            const float ty = fy - static_cast<float>(y0);
+            const float top = alpha(x0, y0) * (1.0f - tx) + alpha(x0 + 1, y0) * tx;
+            const float bottom = alpha(x0, y0 + 1) * (1.0f - tx) + alpha(x0 + 1, y0 + 1) * tx;
+            covered += top * (1.0f - ty) + bottom * ty >= cutoff ? 1u : 0u;
+        }
+    }
+    return static_cast<float>(covered) / static_cast<float>(static_cast<std::size_t>(e.width) * e.height * 16);
+}
+
+// Several alpha scales give the wanted texel count; the one kept must not thin the opaque parts.
+// The smallest (cutoff / 1) put them right at the threshold, where bilinear filtering fails.
+void testAlphaCoverageKeepsShape() {
+    const std::uint32_t n = 256;
+    MipSettings keep;
+    keep.preserveAlphaCoverage = true;
+    for (float cutoff : {0.25f, 0.5f, 0.75f}) {
+        keep.alphaCutoff = cutoff;
+        Image opaque = makeImage(n, n, ColorSpace::srgb, TextureUsage::albedo);
+        Image stripes = opaque;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+            opaque.pixelsF()[4 * i + 3] = 1.0f;
+            stripes.pixelsF()[4 * i + 3] = ((i % n) / 16) % 2 == 0 ? 1.0f : 0.0f;
+        }
+        CYTEXYR_CHECK(generateMipmaps(opaque, keep).ok());
+        bool stillOpaque = true;
+        for (std::uint32_t m = 1; m < opaque.mipLevels(); ++m) {
+            for (std::size_t i = 0; i < opaque.data(0, m).size() / 16; ++i) {
+                stillOpaque = stillOpaque && std::fabs(opaque.pixelsF(0, m)[4 * i + 3] - 1.0f) < 1e-5f;
+            }
+        }
+        CYTEXYR_CHECK(stillOpaque);
+        Image plain = stripes;
+        MipSettings without;
+        CYTEXYR_CHECK(generateMipmaps(plain, without).ok());
+        CYTEXYR_CHECK(generateMipmaps(stripes, keep).ok());
+        const double wanted = visibleCoverage(stripes, 0, cutoff);
+        for (std::uint32_t m = 1; m <= 2; ++m) {
+            // Hard edges filtered at another cutoff than 0.5 move by themselves, option or not.
+            const double seen = visibleCoverage(stripes, m, cutoff);
+            const double usual = visibleCoverage(plain, m, cutoff);
+            std::printf("  stripes, cutoff %.2f, mip %u: visible coverage %.3f (mip 0 %.3f, plain %.3f)\n",
+                        static_cast<double>(cutoff), m, seen, wanted, usual);
+            CYTEXYR_CHECK(std::fabs(seen - wanted) <= std::fabs(usual - wanted) + 1e-6);
+            CYTEXYR_CHECK(cutoff != 0.5f || std::fabs(seen - wanted) < 0.01);
+        }
+    }
+    // Leaves that average under the cutoff (3 texels of 4 at 0.6 -> 0.45): once raised, they must not
+    // sit right at the threshold either. The closest reachable coverage is the whole leaf, 50 %.
+    Image leaf = makeImage(n, n, ColorSpace::srgb, TextureUsage::albedo);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+        const std::size_t x = i % n;
+        const std::size_t y = i / n;
+        leaf.pixelsF()[4 * i + 3] = (x / 16) % 2 == 0 && (x % 2 == 0 || y % 2 == 0) ? 0.6f : 0.0f;
+    }
+    keep.alphaCutoff = 0.5f;
+    keep.filter = MipFilter::box;
+    CYTEXYR_CHECK(generateMipmaps(leaf, keep).ok());
+    for (std::uint32_t m = 1; m <= 3; ++m) {
+        CYTEXYR_CHECK_NEAR(visibleCoverage(leaf, m, 0.5f), 0.5, 0.01);
+    }
+    keep.filter = MipFilter::kaiser;
+    // Alpha that has to be lowered or raised: the texel count is matched as closely as it can be.
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+    for (float power : {0.4f, 1.0f, 3.0f}) {
+        Image noise = makeImage(n, n, ColorSpace::srgb, TextureUsage::albedo);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(n) * n; ++i) {
+            noise.pixelsF()[4 * i + 3] = std::pow(uni(rng), power);
+        }
+        keep.alphaCutoff = 0.6f;
+        const float wanted = measureAlphaCoverage(noise.pixelsF(), static_cast<std::size_t>(n) * n, 0.6f);
+        CYTEXYR_CHECK(generateMipmaps(noise, keep).ok());
+        for (std::uint32_t m = 1; m <= 4; ++m) {
+            const std::size_t px = noise.data(0, m).size() / 16;
+            CYTEXYR_CHECK_NEAR(measureAlphaCoverage(noise.pixelsF(0, m), px, 0.6f), wanted, 1.0 / static_cast<double>(px));
+        }
+    }
+}
+
 void testAlphaCoverage() {
     // Foliage-like mask: multi-scale value noise thresholded to hard 0/1 alpha (~20% coverage).
     const std::uint32_t n = 256;
@@ -385,6 +481,7 @@ void testAlphaCoverage() {
     CYTEXYR_CHECK(generateMipmaps(fixed, keep).ok());
     double worstPlain = 0.0;
     double worstFixed = 0.0;
+    const float v0 = visibleCoverage(leaves, 0, cutoff);
     for (std::uint32_t m = 1; m < fixed.mipLevels(); ++m) {
         const Extent3D e = fixed.mipExtent(m);
         if (e.width < 8) {
@@ -395,6 +492,10 @@ void testAlphaCoverage() {
         const float cf = measureAlphaCoverage(fixed.pixelsF(0, m), px, cutoff);
         worstPlain = std::max(worstPlain, static_cast<double>(std::fabs(cp - c0)));
         worstFixed = std::max(worstFixed, static_cast<double>(std::fabs(cf - c0)));
+        const double vp = std::fabs(visibleCoverage(noFix, m, cutoff) - v0);
+        const double vf = std::fabs(visibleCoverage(fixed, m, cutoff) - v0);
+        std::printf("  mip %u: visible coverage drift plain %.3f, preserved %.3f\n", m, vp, vf);
+        CYTEXYR_CHECK(vf <= vp);
     }
     std::printf("  alpha coverage %.3f: max drift plain %.3f, preserved %.4f\n", c0, worstPlain, worstFixed);
     CYTEXYR_CHECK(worstPlain > 0.05);
@@ -638,6 +739,7 @@ int main() {
     testNormalMaps();
     testToksvig();
     testAlphaCoverage();
+    testAlphaCoverageKeepsShape();
     testCubemapMips();
     testVolumesAndArrays();
     testDeterminismAndParity();

@@ -10,6 +10,13 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   et les infinis, ou les valeurs au-delà de 1e18, comme ±65504. Le mip 0 de `generateMipmaps` reste
   tel quel. À recuire : les images HDR avec des texels infinis.
 
+- **B3** - `preserveAlphaCoverage` n'amincit plus les feuillages. Parmi les échelles d'alpha qui
+  donnent le nombre de texels voulu, elle gardait la plus petite, qui ramenait les texels opaques au
+  seuil : avec un alpha net (0 ou 1), tous les mips sortaient à 0,5 et le filtrage bilinéaire perdait
+  les bords (50 % -> 44 % -> 38 % sur des bandes de 16 pixels). L'alpha n'est plus touché quand il
+  donne déjà le compte ; sinon le seuil passe à mi-chemin entre le dernier texel couvert et le
+  premier non couvert. À recuire : les textures cuites avec `preserveAlphaCoverage`.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

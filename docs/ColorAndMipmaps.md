@@ -80,9 +80,13 @@ at mip 1 (tested), which removes specular shimmering in Cyveyl.
 ## Alpha-test coverage preservation
 
 With `preserveAlphaCoverage`, the fraction of texels with `alpha >= alphaCutoff` at mip 0 is the
-target for every mip: a bisection finds the alpha scale that matches it (alpha is then clamped to
-1). Tested on a foliage mask: drift 10 % without, 0.6 % with preservation (< 2 % required) for every
-mip down to 8x8.
+target for every mip: alpha is multiplied by the scale (at most 64) that gives the closest texel
+count, then clamped to 1. A whole interval of scales gives the same count. When 1 belongs to it alpha
+is left alone (an opaque texture stays opaque); otherwise the threshold is put halfway between the
+last covered texel and the first uncovered one, so that neither sits right at the cutoff, where
+bilinear filtering would lose it. Tested on a foliage mask: texel count drift 10 % without, 0.6 % with
+preservation (< 2 % required) for every mip down to 8x8; on-screen (bilinear) drift 15 % without, 3.3 %
+with.
 
 ## Cubemaps
 

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <vector>
@@ -238,21 +239,68 @@ float coverageScaled(const float* rgba, std::size_t pixels, float cutoff, float 
     return pixels == 0 ? 0.0f : static_cast<float>(covered) / static_cast<float>(pixels);
 }
 
-/// Scale factor k such that coverage(min(1, alpha * k)) is as close as possible to `target`.
-float findCoverageScale(const float* rgba, std::size_t pixels, float cutoff, float target) noexcept {
-    float lo = 0.0f;
-    float hi = 64.0f;
-    for (int it = 0; it < 40; ++it) {
-        const float mid = 0.5f * (lo + hi);
-        if (coverageScaled(rgba, pixels, cutoff, mid) < target) {
-            lo = mid;
-        } else {
-            hi = mid;
+/// Scale factor k in (0, 64] such that coverage(min(1, alpha * k)) is as close as possible to
+/// `target`. A whole interval of scales gives the same texel count (all of [cutoff, 64] for a hard
+/// 0 / 1 alpha). The smallest would bring opaque parts down to the threshold, where bilinear
+/// filtering loses them: 1 is kept when it belongs to the interval, its middle otherwise.
+float findCoverageScale(const float* rgba, std::size_t pixels, float cutoff, float target) {
+    constexpr float kMaxScale = 64.0f;
+    std::vector<float> alpha; // texels that some allowed scale can cover
+    alpha.reserve(pixels);
+    for (std::size_t i = 0; i < pixels; ++i) {
+        const float a = rgba[4 * i + 3];
+        if (a > 0.0f && a * kMaxScale >= cutoff) {
+            alpha.push_back(a);
         }
     }
-    const float covHi = coverageScaled(rgba, pixels, cutoff, hi);
-    const float covLo = coverageScaled(rgba, pixels, cutoff, lo);
-    return std::fabs(covLo - target) < std::fabs(covHi - target) ? lo : hi;
+    if (alpha.empty() || !(cutoff > 0.0f) || cutoff > 1.0f) {
+        return 1.0f; // no scale changes the coverage
+    }
+    // `pivot` is the last texel covered when at least `target` of them are. Covering it (and its
+    // equals) or not are the two reachable counts around the target.
+    const double wanted = static_cast<double>(target) * static_cast<double>(pixels);
+    const std::size_t rank = std::clamp<std::size_t>(static_cast<std::size_t>(std::ceil(wanted)), 1, alpha.size()) - 1;
+    std::nth_element(alpha.begin(), alpha.begin() + static_cast<std::ptrdiff_t>(rank), alpha.end(), std::greater<>{});
+    const float pivot = alpha[rank];
+    std::size_t atLeast = 0;
+    std::size_t above = 0;
+    float next = 0.0f;                                  // largest alpha under the pivot, 0 = none
+    float previous = std::numeric_limits<float>::max(); // smallest alpha over the pivot
+    for (float a : alpha) {
+        if (a >= pivot) {
+            ++atLeast;
+        }
+        if (a > pivot) {
+            ++above;
+            previous = std::min(previous, a);
+        } else if (a < pivot) {
+            next = std::max(next, a);
+        }
+    }
+    // Scale that covers `covered` and not `uncovered` (0 = nothing to leave out): 1 when it does,
+    // otherwise the one that puts the threshold halfway between both.
+    const auto separate = [cutoff](float covered, float uncovered) {
+        if (covered >= cutoff && uncovered < cutoff) {
+            return 1.0f;
+        }
+        const float threshold = std::min(covered, uncovered + 0.5f * (covered - uncovered));
+        float k = std::min(cutoff / threshold, kMaxScale);
+        while (covered * k < cutoff) {
+            k = std::nextafter(k, 2.0f * kMaxScale);
+        }
+        return k;
+    };
+    if (above == 0) {
+        previous = 2.0f * pivot; // covering nothing: any threshold over the pivot
+    }
+    const double excess = static_cast<double>(atLeast) - wanted;
+    const double deficit = wanted - static_cast<double>(above);
+    const float with = separate(pivot, next);
+    const float without = separate(previous, pivot);
+    if (excess != deficit) {
+        return excess < deficit ? with : without;
+    }
+    return std::max(with, 1.0f / with) <= std::max(without, 1.0f / without) ? with : without;
 }
 
 /// Toksvig: perceptual roughness rho, dispersion length r in (0, 1].
