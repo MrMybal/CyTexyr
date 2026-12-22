@@ -92,6 +92,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   the shape of the faces (a cube of one layer was accepted), and `readCytexAsset` a tiled mip in a
   file without tile size (it was divided by zero). Files written by CyTexyr are not affected.
 
+- **C1** - Windows: a missing file whose name is not in the code page gives `notFound` instead of an
+  exception (`FileReadSource::open`, `loadImage`, `saveImage`), and `imageFileFormatFromPath` returns
+  `automatic` for such an extension instead of ending the program. Paths in messages are in UTF-8.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

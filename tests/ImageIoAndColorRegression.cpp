@@ -8,8 +8,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <filesystem>
+#include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace cytexyr;
@@ -948,6 +951,46 @@ void testCubemapToolsInLinearLight() {
     CYTEXYR_CHECK(worst < 1e-4);
 }
 
+// Names outside of the code page of Windows: path.string() throws on them, so a missing file raised
+// an exception instead of giving notFound, and an unknown extension stopped the program.
+void testUnicodePaths() {
+    namespace fs = std::filesystem;
+    const fs::path folder = tempDir() / u8"\u30c6\u30b9\u30c8";
+    std::vector<fs::path> names = {fs::path(u8"\u30c6\u30b9\u30c8.png"), fs::path(u8"\U0001F33F \u00e9t\u00e9.png")};
+#if defined(_WIN32)
+    names.emplace_back(std::wstring{L'a', static_cast<wchar_t>(0xD800), L'.', L'p', L'n', L'g'}); // valid on NTFS, not UTF-16
+#endif
+    ImageDesc d;
+    d.format = PixelFormat::rgba8Srgb;
+    d.width = d.height = 4;
+    d.colorSpace = ColorSpace::srgb;
+    const Image image(d);
+    for (const fs::path& name : names) {
+        fs::remove_all(folder);
+        try {
+            Image back;
+            const Status missing = loadImage(folder / name, back);
+            CYTEXYR_CHECK(missing.code() == StatusCode::notFound);
+            CYTEXYR_CHECK(missing.message().find("\xE3\x83\x86\xE3\x82\xB9\xE3\x83\x88") != std::string::npos); // UTF-8
+            std::unique_ptr<FileReadSource> source;
+            CYTEXYR_CHECK(FileReadSource::open(folder / name, source).code() == StatusCode::notFound);
+            CYTEXYR_CHECK(saveImage(folder / name, image).code() == StatusCode::ioError); // no such folder
+            fs::create_directories(folder);
+            CYTEXYR_CHECK(saveImage(folder / name, image).ok() && loadImage(folder / name, back).ok());
+            CYTEXYR_CHECK(back.width() == 4);
+        } catch (const std::exception& e) {
+            std::printf("  exception: %s\n", e.what());
+            CYTEXYR_CHECK(false);
+        }
+        fs::remove_all(folder);
+    }
+    CYTEXYR_CHECK(imageFileFormatFromPath(u8"\u30c6\u30b9.PnG") == ImageFileFormat::png);
+    CYTEXYR_CHECK(imageFileFormatFromPath("a.b/c.KTX2") == ImageFileFormat::ktx2);
+    CYTEXYR_CHECK(imageFileFormatFromPath("png") == ImageFileFormat::automatic);
+    std::fflush(stdout);
+    CYTEXYR_CHECK(imageFileFormatFromPath(u8"a.\u30c6\u30b9") == ImageFileFormat::automatic);
+}
+
 void testCubemapTools() {
     // Face <-> direction mapping is a bijection on texel centers.
     int faceErrors = 0;
@@ -1101,5 +1144,6 @@ int main() {
     testCubemapTools();
     testCubemapToolsInLinearLight();
     testKtx2ColorSpace();
+    testUnicodePaths();
     return cytexyr::test::finish("cytexyr_imageio_color_regression");
 }

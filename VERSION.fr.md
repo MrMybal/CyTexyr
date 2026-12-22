@@ -101,6 +101,11 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   fichier sans taille de tuile (c'était une division par zéro). Les fichiers écrits par CyTexyr ne
   sont pas concernés.
 
+- **C1** - Windows : un fichier absent dont le nom sort de la page de code donne `notFound` au lieu
+  d'une exception (`FileReadSource::open`, `loadImage`, `saveImage`), et `imageFileFormatFromPath` rend
+  `automatic` pour une telle extension au lieu d'arrêter le programme. Les chemins des messages sont en
+  UTF-8.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format
