@@ -263,7 +263,7 @@ float coverageScaled(const float* rgba, std::size_t pixels, float cutoff, float 
 /// 0 / 1 alpha). The smallest would bring opaque parts down to the threshold, where bilinear
 /// filtering loses them: 1 is kept when it belongs to the interval, its middle otherwise.
 float findCoverageScale(const float* rgba, std::size_t pixels, float cutoff, float target) {
-    constexpr float kMaxScale = 64.0f;
+    static constexpr float kMaxScale = 64.0f;
     std::vector<float> alpha; // texels that some allowed scale can cover
     alpha.reserve(pixels);
     for (std::size_t i = 0; i < pixels; ++i) {
