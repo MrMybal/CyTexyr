@@ -72,6 +72,12 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   des mips (cartes de normales : voir B11). À recuire : les textures `albedo` et `ui` dont l'alpha
   varie, et les textures réduites par `maxDimension`.
 
+- **B9** - Textures virtuelles : quand une tuile plus grossière remplace la tuile voulue, l'adresse se
+  mesure depuis cette tuile. Avec un mip de taille impaire, et à `u` ou `v` = 1 pour toute taille, la
+  lecture pouvait tomber au bord opposé de l'emplacement (fines lignes parasites pendant le
+  chargement). `SvtPageTable::translate` et `svtTranslate` dans `CyTexyrShared.slang` ; les shaders qui
+  ont une copie de ce code ont besoin de la même correction.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

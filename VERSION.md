@@ -65,6 +65,11 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   cube edges of the mips (normal maps: see B11). Cook again: `albedo` and `ui` textures with an alpha
   that varies, and textures reduced by `maxDimension`.
 
+- **B9** - Virtual textures: when a coarser tile stands in for the one wanted, the address is measured
+  from that tile. With a mip of odd size, and at `u` or `v` = 1 for any size, the lookup could land on
+  the opposite edge of the slot (thin stray lines while tiles load). `SvtPageTable::translate` and
+  `svtTranslate` in `CyTexyrShared.slang`; shaders that hold a copy of this code need the same fix.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

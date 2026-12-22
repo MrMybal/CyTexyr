@@ -47,6 +47,10 @@ GPU (Cyveyl)                                   CPU (CyTexyr::Runtime)
   tile points at its finest resident ancestor; with none it is non-resident -> sample the tail.
 * **Feedback**: packed 32-bit words (`svtPackFeedback`, `0xFFFFFFFF` = empty) or 16-byte
   `GpuSvtFeedbackEntry`; other texture slots are ignored.
+* **Address in a coarser tile**: measured from the origin of the ancestor the entry names, not from the
+  tile under the UV. In a mip of odd size the two differ now and then, and the lookup then falls up to
+  one texel into the border of the slot, which holds the right value. `SvtPageTable::translate` and
+  `svtTranslate` do the same; a shader of your own that translates addresses must do it too.
 * **Scheduling**: wanted tiles (and their ancestors) of the current frame, coarsest mip first,
   `maxRequestsPerUpdate` per call.
 * **Physical cache**: `physicalTilesX x physicalTilesY` slots of `(T + 2B)^2` texels. Free slots

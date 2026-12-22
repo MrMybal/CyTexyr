@@ -324,10 +324,13 @@ SvtPageTable::Translation SvtPageTable::translate(float u, float v, std::uint32_
     const std::uint32_t held = gpu::svtPageEntryMip(entry);
     const float heldW = static_cast<float>(std::max(desc.virtualWidth >> held, 1u));
     const float heldH = static_cast<float>(std::max(desc.virtualHeight >> held, 1u));
-    const float hx = sat(u) * heldW;
-    const float hy = sat(v) * heldH;
-    const float inX = hx - std::floor(hx / ts) * ts;
-    const float inY = hy - std::floor(hy / ts) * ts;
+    // The tile the entry names is the ancestor of (tx, ty), which is not always the one under the UV:
+    // a mip of odd size is rounded down, so the UV can fall up to one texel before its ancestor. From
+    // the origin of the ancestor that is a texel of the border, which holds the right value.
+    const std::uint32_t heldX = std::min(tx >> (held - mip), m_mipInfos[held].tilesX - 1);
+    const std::uint32_t heldY = std::min(ty >> (held - mip), m_mipInfos[held].tilesY - 1);
+    const float inX = sat(u) * heldW - static_cast<float>(heldX) * ts;
+    const float inY = sat(v) * heldH - static_cast<float>(heldY) * ts;
     const float payload = static_cast<float>(desc.tilePayloadSize);
     const float border = static_cast<float>(desc.borderSize);
     const float px = static_cast<float>(gpu::svtPageEntrySlotX(entry)) * payload + border + inX;

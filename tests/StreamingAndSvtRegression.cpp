@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <utility>
 #include <vector>
 
 using namespace cytexyr;
@@ -875,6 +876,80 @@ void testSvtPageTableOddSizes() {
     CYTEXYR_CHECK(pt.pageEntries().size() == pt.gpuDesc().pageEntryCount);
 }
 
+// A tile served by a coarser one: the position is measured from the parent the page entry names. In
+// a mip of odd size the UV can fall one texel before it, in the neighbor: the lookup went to the
+// opposite edge of the slot, 128 texels away.
+void testSvtTranslateFromCoarserTiles() {
+    struct Size {
+        std::uint32_t width, height;
+    };
+    for (const Size size : {Size{2048, 2048}, Size{3001, 3001}, Size{2047, 1001}, Size{1537, 517}, Size{257, 5003}}) {
+        const TextureAsset asset = plannedSvtAsset(size.width, size.height, 128);
+        const std::uint32_t tiled = asset.svtTiledMipCount();
+        int samples = 0;
+        int wrong = 0;
+        float farthest = 0.0f;
+        for (std::uint32_t held = 0; held < tiled; ++held) {
+            SvtPageTable table;
+            SvtPageTableConfig config;
+            config.physicalTilesX = config.physicalTilesY = 32;
+            config.maxRequestsPerUpdate = 2048;
+            CYTEXYR_CHECK(table.init(asset, config).ok());
+            table.beginFrame();
+            const gpu::GpuSvtMipInfo mi = table.mipInfos()[held];
+            for (std::uint32_t y = 0; y < mi.tilesY; ++y) {
+                for (std::uint32_t x = 0; x < mi.tilesX; ++x) {
+                    table.requestTile(held, x, y);
+                }
+            }
+            std::vector<SvtTileRequest> requests;
+            table.update(requests);
+            std::map<std::pair<std::uint32_t, std::uint32_t>, SvtTileRequest> slots;
+            for (const SvtTileRequest& r : requests) {
+                if (r.mip == held) { // the coarser ones never arrive
+                    table.onTileLoaded(r);
+                    slots[{r.slotX, r.slotY}] = r;
+                }
+            }
+            const gpu::GpuSvtTextureDesc& desc = table.gpuDesc();
+            const float payload = static_cast<float>(desc.tilePayloadSize);
+            const auto check = [&](float u, float v, std::uint32_t mip) {
+                const SvtPageTable::Translation t = table.translate(u, v, mip);
+                if (!t.mapped || t.mappedMip != held) {
+                    ++wrong;
+                    return;
+                }
+                const float px = t.physicalU * static_cast<float>(desc.physicalWidth);
+                const float py = t.physicalV * static_cast<float>(desc.physicalHeight);
+                const auto slotX = static_cast<std::uint32_t>(px / payload);
+                const auto slotY = static_cast<std::uint32_t>(py / payload);
+                const SvtTileRequest& tile = slots[{slotX, slotY}];
+                const float inX = px - static_cast<float>(slotX) * payload - 4.0f;
+                const float inY = py - static_cast<float>(slotY) * payload - 4.0f;
+                const float gotX = static_cast<float>(tile.tileX) * 128.0f + inX;
+                const float gotY = static_cast<float>(tile.tileY) * 128.0f + inY;
+                const float error = std::max(std::fabs(gotX - u * static_cast<float>(mipExtent(size.width, held))),
+                                             std::fabs(gotY - v * static_cast<float>(mipExtent(size.height, held))));
+                // At most one texel into the border, which holds the texels of the neighbor.
+                const float outside = std::max({-inX, -inY, inX - 128.0f, inY - 128.0f});
+                farthest = std::max(farthest, outside);
+                ++samples;
+                wrong += error > 0.02f || outside > 1.01f ? 1 : 0;
+            };
+            for (std::uint32_t mip = 0; mip <= held; ++mip) {
+                for (int i = 0; i < 20000; ++i) {
+                    check((static_cast<float>(i) + 0.5f) / 20000.0f, static_cast<float>((i * 37) % 20000) / 20000.0f, mip);
+                }
+                check(1.0f, 1.0f, mip); // the last edge too, tile multiples included
+                check(0.0f, 1.0f, mip);
+            }
+        }
+        std::printf("  svt %u x %u from coarser tiles: %d wrong of %d, up to %.2f texel into the border\n", size.width,
+                    size.height, wrong, samples, static_cast<double>(std::max(farthest, 0.0f)));
+        CYTEXYR_CHECK(wrong == 0 && samples > 0);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -891,5 +966,6 @@ int main() {
     testSvtCookEncodesOnce();
     testSvtPageTable();
     testSvtPageTableOddSizes();
+    testSvtTranslateFromCoarserTiles();
     return cytexyr::test::finish("cytexyr_streaming_svt_regression");
 }
