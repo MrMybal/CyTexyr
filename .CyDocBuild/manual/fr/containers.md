@@ -5,7 +5,7 @@ description: Comprenez la disposition et les métadonnées de .cytex 1.0, DDS et
 section: Runtime
 parent: runtime
 order: 6
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Disposition .cytex {#layout}
@@ -56,7 +56,8 @@ depth`, `u16 mip, flags`. Le bit 0 indique le tail ; le bit 1 un niveau tuilé
 
 Le hash XXH64 utilise la graine 0 sur `[0,48)` puis `[56,fin)`, en excluant son
 propre champ. Les lecteurs vérifient signature, majeur, dimensions, nombre de mips,
-énumérations, répertoire et limites des payloads. Ils rejettent un majeur
+énumérations, répertoire, limites des payloads et accord de la dimension avec les
+couches, la profondeur et les faces. Ils rejettent un majeur
 incompatible ou des données incohérentes avec un `Status` d'erreur. Les valeurs
 d'énumérations sérialisées sont stables ; les nouvelles s'ajoutent à la fin.
 
@@ -68,11 +69,15 @@ gardent un payload indépendant par mip/tuile. Consultez la
 
 La sortie DDS utilise l'extension DX10 et les identifiants DXGI. Les lecteurs
 acceptent aussi les FourCC et masques de canaux historiques pris en charge.
-DDS ne contient pas d'ASTC.
+DDS ne contient pas d'ASTC. Les fichiers historiques n'indiquent pas leur espace
+couleur (`ContainerInfo::colorSpaceStated` vaut false) : `loadImage` les prend comme
+sRGB pour les usages albédo et interface, comme linéaires sinon. Sans masque alpha,
+leur alpha est opaque.
 
 KTX2 utilise l'identifiant Vulkan, un descripteur de format et les clés
 `CyTexyr.colorSpace`, `CyTexyr.usage`, `KTXwriter`. Les niveaux sont stockés du
 plus petit au plus grand, alignés sur `lcm(octets par bloc, 4)`, avec couches et
-faces dans chaque niveau. La supercompression, dont Basis et Zstd, est absente.
+faces dans chaque niveau. Un format ou un transfert sRGB sans primaires indiquées
+est lu comme `srgb`. La supercompression, dont Basis et Zstd, est absente.
 Les lecteurs runtime donnent les métadonnées et les plages exactes des
 sous-ressources sans décoder les images.

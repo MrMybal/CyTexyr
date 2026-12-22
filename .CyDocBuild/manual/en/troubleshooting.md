@@ -4,7 +4,7 @@ title: Troubleshooting
 description: Diagnose build failures, incorrect colors, unsupported formats and streaming issues.
 section: Reference
 order: 9
-revision: 1
+revision: 2
 ---
 
 ## Build or package not found {#build}
@@ -26,7 +26,10 @@ use EXR for floating-point output. A readable format is not necessarily encodabl
 
 Check source color tagging first. Albedo should use its real color space;
 normals, masks and ORM must use `ColorSpace::data`. Linear filtering should happen
-before transfer encoding. Direct `resizeImage` calls filter stored values.
+before transfer encoding. `resizeImage` called with a filter works on stored
+values; the variant with a `MipSettings` works in linear light. A dark fringe
+around premultiplied colors means they were weighted by alpha twice: turn
+`alphaWeighting` off.
 
 Set normal usage for vector-aware mips. BC5 requires shader reconstruction of Z.
 For roughness shimmer, supply a matching-size Toksvig normal map and the correct

@@ -4,7 +4,7 @@ title: Prepare textures
 description: Cook images, normal maps, ORM materials and HDR cubemaps.
 section: Texture tools
 order: 2
-revision: 1
+revision: 2
 ---
 
 ## First texture {#quickstart}
@@ -53,7 +53,10 @@ cytexyr_cli cook leaves.png leaves.cytex --usage albedo --alpha-coverage 0.5
 Normal usage selects BC5 on PC and activates normal renormalization. ORM means
 R = ambient occlusion, G = roughness, B = metallic. Pass `-` for a missing ORM
 source. A Toksvig normal map must match the image dimensions; it widens roughness
-at coarse mips. Alpha coverage uses the same cutoff as your renderer's alpha test.
+at coarse mips, and `--max-size` reduces it along with the image. Alpha coverage
+uses the same cutoff as your renderer's alpha test. Colors of albedo and UI images
+are weighted by alpha; use `--no-alpha-weight` when they are premultiplied or when
+alpha is not an opacity.
 
 ## HDR and cubemaps {#hdr}
 
@@ -75,7 +78,8 @@ through the C++ settings. Select signed BC6H explicitly when negative values mat
 | `--filter box\|triangle\|kaiser\|lanczos3` | Choose mip filter |
 | `--wrap` | Use repeating texture edges |
 | `--no-mips` | Keep only the base level |
-| `--max-size N` | Downscale the largest side to at most N |
+| `--max-size N` | Downscale the largest side to N when it is larger |
+| `--no-alpha-weight` | Do not weight albedo/UI colors by alpha |
 | `--threads N` | Set worker count; bytes remain deterministic |
 | `--tail-max N` | Set the classic mip-tail threshold |
 | `--svt 128\|256` / `--svt-border 4\|8` | Bake `.cytex` virtual-texture tiles |

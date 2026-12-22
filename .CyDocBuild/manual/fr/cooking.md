@@ -4,7 +4,7 @@ title: Préparer les textures
 description: Préparez images, normal maps, matériaux ORM et cubemaps HDR.
 section: Outils de textures
 order: 2
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Première texture {#quickstart}
@@ -54,8 +54,11 @@ cytexyr_cli cook leaves.png leaves.cytex --usage albedo --alpha-coverage 0.5
 L'usage normal sélectionne BC5 sur PC et active la renormalisation des normales.
 ORM signifie R = occlusion ambiante, G = rugosité, B = métal. Passez `-` pour une
 source ORM absente. La normal map Toksvig doit avoir les mêmes dimensions que
-l'image ; elle augmente la rugosité des mips grossiers. Utilisez le même seuil de
-couverture alpha que le test alpha de votre moteur.
+l'image ; elle augmente la rugosité des mips grossiers, et `--max-size` la réduit
+avec l'image. Utilisez le même seuil de couverture alpha que le test alpha de votre
+moteur. Les couleurs des images albédo et interface sont pondérées par l'alpha ;
+passez `--no-alpha-weight` si elles sont prémultipliées ou si l'alpha n'est pas une
+opacité.
 
 ## HDR et cubemaps {#hdr}
 
@@ -78,7 +81,8 @@ si les valeurs négatives sont nécessaires.
 | `--filter box\|triangle\|kaiser\|lanczos3` | Choisir le filtre des mips |
 | `--wrap` | Répéter les bords de la texture |
 | `--no-mips` | Conserver seulement le niveau de base |
-| `--max-size N` | Réduire le plus grand côté à N au maximum |
+| `--max-size N` | Réduire le plus grand côté à N s'il est plus grand |
+| `--no-alpha-weight` | Ne pas pondérer les couleurs albédo/interface par l'alpha |
 | `--threads N` | Régler les workers ; les octets restent déterministes |
 | `--tail-max N` | Régler le seuil du mip tail classique |
 | `--svt 128\|256` / `--svt-border 4\|8` | Préparer les tuiles virtuelles `.cytex` |

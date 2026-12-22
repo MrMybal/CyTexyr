@@ -4,7 +4,7 @@ title: Dépannage
 description: Diagnostiquez compilation, couleurs incorrectes, formats absents et problèmes de streaming.
 section: Référence
 order: 9
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Compilation ou paquet introuvable {#build}
@@ -28,8 +28,10 @@ nécessairement encodable.
 
 Vérifiez d'abord la déclaration couleur de la source. L'albédo doit utiliser son
 véritable espace ; normales, masques et ORM doivent être `ColorSpace::data`.
-Le filtrage linéaire précède l'encodage du transfert. Un appel direct à
-`resizeImage` filtre les valeurs stockées.
+Le filtrage linéaire précède l'encodage du transfert. Appelé avec un filtre,
+`resizeImage` travaille sur les valeurs stockées ; la variante avec un `MipSettings`
+travaille en lumière linéaire. Une frange sombre autour de couleurs prémultipliées
+signale une double pondération par l'alpha : coupez `alphaWeighting`.
 
 Choisissez l'usage normal pour filtrer les vecteurs correctement. BC5 demande la
 reconstruction de Z dans le shader. Pour le scintillement de rugosité, fournissez

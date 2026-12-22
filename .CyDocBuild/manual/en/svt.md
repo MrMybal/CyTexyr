@@ -5,7 +5,7 @@ description: Bake bordered tiles and drive a feedback-based physical cache.
 section: Runtime
 parent: runtime
 order: 7
-revision: 1
+revision: 2
 ---
 
 ## Bake tiled assets {#bake}
@@ -38,7 +38,8 @@ shader falls back to the tail.
 2. Read feedback back to CPU, call `beginFrame()`, then `addFeedback(words)`.
 3. Call `update(requests)` to allocate free or LRU slots, coarse mips first.
 4. Read each request's `offset` / `storedSize`, and upload into its physical slot.
-5. Call `onTileLoaded(request)` after the payload is available to rendering.
+5. Call `onTileLoaded(request)` with the whole request after the payload is available
+   to rendering; its `generation` lets a late request be ignored.
 6. Collect `takeDirtyEntries()` and update the GPU page table.
 
 `maxRequestsPerUpdate` limits scheduling per call. Pages wanted in the current
@@ -51,6 +52,9 @@ Compile `CyTexyrShared.slang` in your renderer and bind the resources above.
 `svtComputeMipFromGradients` selects the virtual mip. `svtTranslate` returns a
 physical UV and mapping state; sample the physical cache at mip 0 when mapped,
 otherwise sample the tail at `lod - tiledMipCount`.
+
+A coarser tile that stands in is addressed from its own origin, up to one texel into
+its border. A shader that has its own copy of the translation must do the same.
 
 Match filtering/anisotropy to the baked border width so sampling stays within
 each slot. `SvtPageTable::translate` is a CPU mirror useful for integration

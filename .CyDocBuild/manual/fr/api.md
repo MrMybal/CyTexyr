@@ -5,7 +5,7 @@ description: Retrouvez modules, signatures principales, retours et règles de du
 section: Référence
 kind: api
 order: 8
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Modules et en-têtes {#modules}
@@ -38,6 +38,8 @@ Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
 Status saveImage(const std::filesystem::path& path, const Image& image,
                  const ImageSaveOptions& options = {});
 Status generateMipmaps(Image& image, const MipSettings& settings = {});
+Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height,
+                   const MipSettings& settings, Image& out);
 Status cookTexture(const Image& source, const TexCookSettings& settings,
                    CookedTexture& out);
 Status cookToCytex(const Image& source, const TexCookSettings& settings,

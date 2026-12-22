@@ -5,7 +5,7 @@ description: Locate public modules, key signatures, return values and ownership 
 section: Reference
 kind: api
 order: 8
-revision: 1
+revision: 2
 ---
 
 ## Modules and headers {#modules}
@@ -37,6 +37,8 @@ Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
 Status saveImage(const std::filesystem::path& path, const Image& image,
                  const ImageSaveOptions& options = {});
 Status generateMipmaps(Image& image, const MipSettings& settings = {});
+Status resizeImage(const Image& src, std::uint32_t width, std::uint32_t height,
+                   const MipSettings& settings, Image& out);
 Status cookTexture(const Image& source, const TexCookSettings& settings,
                    CookedTexture& out);
 Status cookToCytex(const Image& source, const TexCookSettings& settings,

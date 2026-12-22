@@ -5,7 +5,7 @@ description: Préparez des tuiles avec bordures et pilotez un cache physique par
 section: Runtime
 parent: runtime
 order: 7
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Préparer les assets tuilés {#bake}
@@ -38,7 +38,8 @@ sans ancêtre, le shader utilise le tail.
 2. Rapatriez le feedback sur CPU, appelez `beginFrame()` puis `addFeedback(words)`.
 3. Appelez `update(requests)` pour choisir les slots libres ou LRU, mips grossiers d'abord.
 4. Lisez `offset` / `storedSize` de chaque requête et transférez vers son slot physique.
-5. Appelez `onTileLoaded(request)` quand le payload est disponible pour le rendu.
+5. Appelez `onTileLoaded(request)` avec la requête entière quand le payload est
+   disponible pour le rendu ; son champ `generation` permet d'ignorer une requête tardive.
 6. Récupérez `takeDirtyEntries()` et actualisez la page table GPU.
 
 `maxRequestsPerUpdate` limite les demandes par appel. Les pages voulues pendant
@@ -51,6 +52,10 @@ Compilez `CyTexyrShared.slang` dans le moteur et liez les ressources précédent
 `svtComputeMipFromGradients` choisit le mip virtuel. `svtTranslate` renvoie les UV
 physiques et l'état de résidence ; échantillonnez le cache au mip 0 si la page
 est présente, sinon le tail au niveau `lod - tiledMipCount`.
+
+Une tuile plus grossière qui en remplace une autre s'adresse depuis sa propre
+origine, jusqu'à un texel dans sa bordure. Un shader qui a sa propre copie de la
+traduction doit faire de même.
 
 Adaptez filtrage et anisotropie à la largeur de bordure pour rester dans chaque
 slot. `SvtPageTable::translate` fournit le miroir CPU utile au diagnostic.

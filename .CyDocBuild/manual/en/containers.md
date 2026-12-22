@@ -5,7 +5,7 @@ description: Understand .cytex 1.0, DDS and KTX2 layouts and metadata.
 section: Runtime
 parent: runtime
 order: 6
-revision: 1
+revision: 2
 ---
 
 ## .cytex layout {#layout}
@@ -55,7 +55,8 @@ payload). Each tile entry contains `u64 offset`, `u32 storedSize, rawSize`,
 
 The content hash is XXH64, seed 0, over `[0,48)` followed by `[56,end)`, excluding
 the hash field. Readers check magic, major, extents, mip counts, enums, directory
-sizes and payload bounds. They reject incompatible majors or inconsistent data
+sizes, payload bounds and the agreement of the dimension with layers, depth and
+faces. They reject incompatible majors or inconsistent data
 with an error `Status`. Serialized enum values are stable; new values append.
 
 `storedRaw` uses equal stored and raw byte counts. Custom codecs retain an
@@ -65,9 +66,13 @@ independent payload per mip/tile. See [payload compression](doc:compression#payl
 
 DDS output uses the DX10 extension and DXGI format identifiers. Readers also
 accept supported legacy FourCC and channel-mask layouts. DDS cannot store ASTC.
+Legacy files do not state a color space (`ContainerInfo::colorSpaceStated` is
+false): `loadImage` takes them as sRGB for albedo and UI usage and as linear
+otherwise. Legacy layouts without an alpha mask load with an opaque alpha.
 
 KTX2 uses the Vulkan format identifier, a data format descriptor and keys
 `CyTexyr.colorSpace`, `CyTexyr.usage`, `KTXwriter`. Levels are stored smallest first,
 aligned to `lcm(block bytes, 4)`, with layers and faces within each level.
+An sRGB format or transfer without stated primaries is read as `srgb`.
 Supercompression, including Basis and Zstd, is unsupported. Runtime container
 readers provide metadata and exact subresource ranges without decoding images.

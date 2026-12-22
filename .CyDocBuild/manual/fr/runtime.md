@@ -4,7 +4,7 @@ title: Intégration du runtime
 description: Lisez les plages d'octets exactes et planifiez la résidence des textures.
 section: Runtime
 order: 5
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Lire une texture {#read}
@@ -55,6 +55,15 @@ préserver les lectures indépendantes et alignées des mips/tuiles. Utilisez
 3. Appelez `update(loads, evictions)` et lisez les plages de chaque `MipLoadRequest`.
 4. Transférez le mip terminé, appelez `onMipLoaded`, puis abaissez le LOD minimum du moteur.
 5. Avant de réutiliser la mémoire évincée, relevez le LOD minimum à un niveau résident.
+
+Signalez chaque chargement une fois, avec `onMipLoaded` ou `onMipLoadFailed`, même
+si la texture a été retirée entre-temps : son handle n'est pas donné à une autre
+texture avant cela.
+
+Un mip voulu fractionnaire qui oscille autour d'un entier ne recharge rien : un mip
+est libéré quand le niveau voulu est plus grossier de `releaseMargin` (0,25). Les
+niveaux entiers s'appliquent tels quels. Si la mémoire manque, un mip n'est évincé
+que si cela libère assez de place pour le chargement.
 
 Le planificateur demande les niveaux grossiers avant les fins et maintient une
 chaîne résidente contiguë. Il planifie les E/S et la mémoire ; l'application gère

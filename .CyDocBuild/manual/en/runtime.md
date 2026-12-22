@@ -4,7 +4,7 @@ title: Runtime integration
 description: Read exact byte ranges and schedule texture residency in a renderer.
 section: Runtime
 order: 5
-revision: 1
+revision: 2
 ---
 
 ## Read a texture {#read}
@@ -53,6 +53,14 @@ when profiling an integration.
 3. Call `update(loads, evictions)`. Fetch the byte ranges of each `MipLoadRequest`.
 4. Upload a completed mip and call `onMipLoaded`; then lower the renderer's minimum LOD.
 5. Before reusing evicted GPU storage, raise the minimum LOD to a resident level.
+
+Report every load once, with `onMipLoaded` or `onMipLoadFailed`, even if the texture
+was removed meanwhile: its handle is not given to another texture until then.
+
+A fractional desired mip that hovers around an integer does not reload anything: a
+mip is released once the desired level is `releaseMargin` (0.25) coarser. Integral
+levels are applied as is. Under memory pressure, a mip is evicted only when that
+makes enough room for the load.
 
 The planner requests coarse levels before fine levels and preserves a contiguous
 resident chain. It plans I/O and memory use; your application performs asynchronous

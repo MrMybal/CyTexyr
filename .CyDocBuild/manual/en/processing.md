@@ -5,7 +5,7 @@ description: Keep color, normal vectors, roughness and alpha correct through fil
 section: Texture tools
 parent: cooking
 order: 3
-revision: 1
+revision: 2
 ---
 
 ## Color spaces {#color}
@@ -32,12 +32,16 @@ changes their numerical meaning.
 The cooker converts to linear float32, optionally downsizes, generates mips,
 encodes the destination transfer and compresses blocks. `generateMipmaps` works
 on `rgba32Float` and handles the transfer for color-tagged input. `resizeImage`
-filters stored values; convert to linear first when calling it directly.
+with a `MipSettings` reduces every layer the way a mip is built. The variant that
+takes a filter works on the stored values of layer 0; convert to linear first when
+calling that one.
 
 Choose Box for a compact average, Triangle for a tent, Kaiser for the default
 sharp filter or Lanczos3 for a windowed sinc. Arbitrary sizes, arrays and 3D mips
 are supported. `ValueClamp::automatic` restricts values to the base-level range
-to control ringing. Use `MipWrap::wrap` for tiling assets and `clamp` otherwise.
+to control ringing, and `resizeImage` keeps to the range of its source. Use
+`MipWrap::wrap` for tiling assets and `clamp` otherwise. NaN texels count as 0 and
+infinite ones as 65504, so a single one no longer spreads over the small mips.
 
 Scalar, SSE2, AVX2, AVX-512, NEON and SVE kernels are selected at runtime when
 compiled for the target. Strict operation ordering keeps output deterministic
@@ -66,8 +70,14 @@ Enable `preserveAlphaCoverage` and set `alphaCutoff` to the renderer's threshold
 CyTexyr rescales alpha at each mip to retain the base-level passing fraction.
 This is useful for foliage and fences; it is separate from alpha blending.
 
+For albedo and UI usage, `MipSettings::alphaWeighting` weights colors by alpha, so
+what transparent texels hide does not darken the visible ones at a distance. Set
+it to `AlphaWeighting::off` for premultiplied colors, or when alpha is not an
+opacity; set it to `on` for other usages. Layers of constant alpha are unchanged.
+
 Cubemaps use +X, -X, +Y, -Y, +Z, -Z. `cubemapEdgeFix` averages matching edges and
 corners after filtering. `equirectToCubemap` and `cubemapToEquirect` convert HDRI
-projections. `packChannels` supports channel sources, constants and inversion;
+projections, in linear light like the edge fix: sRGB images are decoded first and
+encoded again. `packChannels` supports channel sources, constants and inversion;
 `packOrm` uses AO/roughness/metallic in RGB. Swizzle and alpha premultiplication
 helpers operate on `rgba32Float` images.

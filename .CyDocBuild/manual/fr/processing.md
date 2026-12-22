@@ -5,7 +5,7 @@ description: Préservez couleurs, normales, rugosité et alpha pendant le filtra
 section: Outils de textures
 parent: cooking
 order: 3
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Espaces couleur {#color}
@@ -32,13 +32,17 @@ données comme telles : une correction gamma change leur signification numériqu
 Le cooker convertit en float32 linéaire, réduit éventuellement l'image, génère les
 mips, encode le transfert de sortie puis compresse les blocs. `generateMipmaps`
 travaille en `rgba32Float` et gère le transfert des images déclarées comme couleur.
-`resizeImage` filtre les valeurs stockées ; convertissez-les en linéaire avant un appel direct.
+Avec un `MipSettings`, `resizeImage` réduit toutes les couches comme on construit un
+mip. La variante qui prend un filtre travaille sur les valeurs stockées de la
+couche 0 ; convertissez-les en linéaire avant de l'appeler.
 
 Box fournit une moyenne compacte, Triangle un filtre triangulaire, Kaiser le
 filtre net par défaut et Lanczos3 un sinc fenêtré. Les dimensions quelconques,
 tableaux et mips 3D sont pris en charge. `ValueClamp::automatic` limite les valeurs
-à l'intervalle du niveau de base pour contrôler les oscillations. Choisissez
-`MipWrap::wrap` pour les textures répétées, sinon `clamp`.
+à l'intervalle du niveau de base pour contrôler les oscillations, et `resizeImage`
+reste dans l'intervalle de sa source. Choisissez `MipWrap::wrap` pour les textures
+répétées, sinon `clamp`. Un texel NaN compte pour 0 et un texel infini pour 65504 :
+un seul ne se répand plus dans les petits mips.
 
 Les noyaux scalaire, SSE2, AVX2, AVX-512, NEON et SVE sont sélectionnés à
 l'exécution lorsqu'ils sont compilés pour la cible. L'ordre strict des opérations
@@ -68,8 +72,15 @@ CyTexyr ajuste l'alpha de chaque mip pour conserver la proportion de texels
 passant le test au niveau de base. C'est utile pour le feuillage et les grillages ;
 ce traitement est distinct du mélange alpha.
 
+Pour les usages albédo et interface, `MipSettings::alphaWeighting` pondère les
+couleurs par l'alpha : ce que cachent les texels transparents n'assombrit plus les
+texels visibles au loin. Choisissez `AlphaWeighting::off` pour des couleurs
+prémultipliées ou quand l'alpha n'est pas une opacité, et `on` pour les autres
+usages. Les couches d'alpha constant ne changent pas.
+
 Les cubemaps suivent +X, -X, +Y, -Y, +Z, -Z. `cubemapEdgeFix` moyenne les bords et
 coins correspondants après filtrage. `equirectToCubemap` et `cubemapToEquirect`
-convertissent les projections HDRI. `packChannels` accepte sources, constantes
+convertissent les projections HDRI, en lumière linéaire comme la correction des
+bords : les images sRGB sont décodées puis encodées à nouveau. `packChannels` accepte sources, constantes
 et inversion ; `packOrm` place AO/rugosité/métal dans RGB. Les fonctions de swizzle
 et de prémultiplication alpha travaillent sur des images `rgba32Float`.
