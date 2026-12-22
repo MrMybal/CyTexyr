@@ -388,6 +388,20 @@ Status saveWithStb(const Image& image, ImageFileFormat format, std::vector<std::
 
 } // namespace
 
+namespace {
+
+/// Colors that a file without color space stores in sRGB: albedo and ui, except in the formats of
+/// linear or non-color data (float, BC4, BC5).
+bool isColorTexture(TextureUsage usage, PixelFormat format) noexcept {
+    if (usage != TextureUsage::albedo && usage != TextureUsage::ui) {
+        return false;
+    }
+    const PixelFormatInfo& info = pixelFormatInfo(format);
+    return !info.floatingPoint && info.family != BlockFamily::bc4 && info.family != BlockFamily::bc5;
+}
+
+} // namespace
+
 Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
                            const ImageLoadOptions& opt) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::loadImageFromMemory");
@@ -416,6 +430,9 @@ Status loadImageFromMemory(std::span<const std::uint8_t> bytes, Image& out,
         CYTEXYR_RETURN_IF_ERROR(detail::imageFromContainer(src, info, image));
         if (format == ImageFileFormat::dds || info.usage == TextureUsage::generic) {
             image.setUsage(opt.usage);
+        }
+        if (!info.colorSpaceStated && isColorTexture(opt.usage, info.format)) {
+            image.setColorSpace(ColorSpace::srgb);
         }
         break;
     }

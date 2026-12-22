@@ -14,6 +14,10 @@ Every `Image` and `TextureAsset` carries an explicit `ColorSpace`:
 | `displayP3Linear` | P3-D65 | linear | |
 | `data` | - | - | normals, masks, ORM, roughness: never converted |
 
+Files that do not state their color space get a default: sRGB for 8 and 16-bit PNG / JPG / TGA / BMP,
+linear for HDR / EXR. A legacy DDS (no DX10 header) is taken as sRGB when it is loaded with the usage
+`albedo` or `ui`, and as linear otherwise. `ImageLoadOptions::overrideColorSpace` replaces it.
+
 `colorConversionMatrix(from, to)` is computed in double precision from the chromaticities, with
 Bradford chromatic adaptation when white points differ (ACES <-> D65). Regression tests check the
 published matrices (sRGB -> ACEScg / Rec.2020 / Display P3 to 2-3e-4), white preservation and

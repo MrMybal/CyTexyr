@@ -407,6 +407,88 @@ void testLegacyDdsWithoutAlpha() {
     }
 }
 
+// A DDS without DX10 header does not state its color space. Read as linear, an albedo was encoded to
+// sRGB a second time by the cooker: grey 128 came out at 188.
+void testColorSpaceOfDdsSources() {
+    const auto cookedGrey = [](const Image& source) {
+        TexCookSettings cook;
+        cook.format = PixelFormat::rgba8Srgb;
+        CookedTexture cooked;
+        CYTEXYR_CHECK(cookTexture(source, cook, cooked).ok());
+        return static_cast<int>(cooked.image.data()[0]);
+    };
+    std::vector<std::uint8_t> grey(8 * 8 * 4, 128);
+    for (std::size_t i = 3; i < grey.size(); i += 4) {
+        grey[i] = 255;
+    }
+    std::vector<std::uint8_t> dxt(4 * 16); // DXT1 / DXT5 blocks: color0 = color1 = 0x8410 (132, 130, 132)
+    LegacyDdsFormat rgba{0x41u, 0, 32, 0xFFu, 0xFF00u, 0xFF0000u, 0xFF000000u};
+    LegacyDdsFormat dxt1{0x4u, 0x31545844u, 0, 0, 0, 0, 0};
+    LegacyDdsFormat dxt5{0x4u, 0x35545844u, 0, 0, 0, 0, 0};
+    for (std::size_t block = 0; block < 4; ++block) {
+        const std::uint8_t color[4] = {0x10, 0x84, 0x10, 0x84};
+        std::memcpy(dxt.data() + block * 16 + 8, color, 4); // DXT5: 8 alpha bytes, then the color
+        dxt[block * 16] = dxt[block * 16 + 1] = 255;
+    }
+    std::vector<std::uint8_t> dxt1Blocks(4 * 8);
+    for (std::size_t block = 0; block < 4; ++block) {
+        std::memcpy(dxt1Blocks.data() + block * 8, dxt.data() + 8, 8);
+    }
+    const std::vector<std::uint8_t> files[3] = {makeLegacyDds(8, 8, 1, rgba, grey), makeLegacyDds(8, 8, 1, dxt1, dxt1Blocks),
+                                                makeLegacyDds(8, 8, 1, dxt5, dxt)};
+    for (const std::vector<std::uint8_t>& file : files) {
+        const int expected = &file == &files[0] ? 128 : 132;
+        for (TextureUsage usage : {TextureUsage::albedo, TextureUsage::ui}) {
+            ImageLoadOptions options;
+            options.usage = usage;
+            Image img;
+            CYTEXYR_CHECK(loadImageFromMemory(file, img, options).ok());
+            CYTEXYR_CHECK(img.colorSpace() == ColorSpace::srgb);
+            CYTEXYR_CHECK(std::abs(cookedGrey(img) - expected) <= 1);
+        }
+        // Every other usage, and an explicit choice, are left as they were.
+        for (TextureUsage usage : {TextureUsage::normalMap, TextureUsage::mask, TextureUsage::roughness,
+                                   TextureUsage::ormMetallicRoughness, TextureUsage::generic, TextureUsage::hdrEnvironment}) {
+            ImageLoadOptions options;
+            options.usage = usage;
+            Image img;
+            CYTEXYR_CHECK(loadImageFromMemory(file, img, options).ok() && img.colorSpace() == ColorSpace::linear);
+        }
+        ImageLoadOptions options;
+        options.overrideColorSpace = true;
+        options.colorSpace = ColorSpace::linear;
+        Image img;
+        CYTEXYR_CHECK(loadImageFromMemory(file, img, options).ok() && img.colorSpace() == ColorSpace::linear);
+        MemoryReadSource source(file.data(), file.size());
+        ContainerInfo info;
+        CYTEXYR_CHECK(readDdsInfo(source, info).ok());
+        CYTEXYR_CHECK(info.colorSpace == ColorSpace::linear && !info.colorSpaceStated);
+    }
+    // Floating-point and one / two channel block formats are not 8-bit colors.
+    LegacyDdsFormat half{0x4u, 113, 0, 0, 0, 0, 0};
+    LegacyDdsFormat ati2{0x4u, 0x32495441u, 0, 0, 0, 0, 0};
+    for (const LegacyDdsFormat& f : {half, ati2}) {
+        Image img;
+        CYTEXYR_CHECK(loadImageFromMemory(makeLegacyDds(4, 4, 1, f, std::vector<std::uint8_t>(128)), img).ok());
+        CYTEXYR_CHECK(img.colorSpace() == ColorSpace::linear);
+    }
+    // With a DX10 header the format states it, for every usage.
+    for (PixelFormat format : {PixelFormat::rgba8Srgb, PixelFormat::rgba8Unorm}) {
+        ImageDesc d;
+        d.format = format;
+        d.width = d.height = 8;
+        Image img;
+        CYTEXYR_CHECK(Image::create(d, img).ok());
+        std::vector<std::uint8_t> file;
+        CYTEXYR_CHECK(saveImageToMemory(img, ImageFileFormat::dds, file).ok());
+        CYTEXYR_CHECK(loadImageFromMemory(file, img).ok() && img.format() == format);
+        CYTEXYR_CHECK(img.colorSpace() == (isSrgbFormat(format) ? ColorSpace::srgb : ColorSpace::linear));
+        MemoryReadSource source(file.data(), file.size());
+        ContainerInfo info;
+        CYTEXYR_CHECK(readDdsInfo(source, info).ok() && info.colorSpaceStated);
+    }
+}
+
 void testCorruptInputs() {
     ImageDesc d;
     d.dimension = TextureDimension::textureCube;
@@ -860,6 +942,7 @@ int main() {
     testContainerRoundTrips();
     testContainerRangeReads();
     testLegacyDdsWithoutAlpha();
+    testColorSpaceOfDdsSources();
     testCorruptInputs();
     testTransferPrecision();
     testSimdParity();

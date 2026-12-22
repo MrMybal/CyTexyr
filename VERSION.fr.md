@@ -31,6 +31,13 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   pour les hôtes qui lisent eux-mêmes les plages d'octets. À recuire : les textures issues de ces
   fichiers.
 
+- **B5** - Un DDS sans en-tête DX10 (DXT1, DXT5, RGBA8...) ne dit pas son espace de couleur. `loadImage`
+  suppose maintenant sRGB quand l'usage est `albedo` ou `ui` (sauf formats flottants, BC4 et BC5) ; tout
+  autre usage reste linéaire et `overrideColorSpace` garde la priorité. La cuisson encodait ces
+  couleurs deux fois (gris 128 -> 188). API : nouveau champ `ContainerInfo::colorSpaceStated`, faux
+  pour ces fichiers, dont `colorSpace` reste `linear`. À recuire : les textures d'albédo et
+  d'interface issues de DDS anciens.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

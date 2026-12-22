@@ -228,6 +228,7 @@ Status readDdsInfo(IReadSource& source, ContainerInfo& out) {
         if (!ok) {
             return Status(StatusCode::unsupported, "unsupported legacy DDS pixel format");
         }
+        info.colorSpaceStated = false; // only the DX10 header has sRGB formats
         if ((caps2 & kDdsCaps2Volume) != 0) {
             info.dimension = TextureDimension::texture3D;
             info.extent.depth = depth == 0 ? 1u : depth;

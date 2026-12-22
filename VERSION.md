@@ -29,6 +29,12 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   byte, often 0, was read as alpha. API: new `ContainerInfo::opaqueAlpha`, for hosts that read the
   byte ranges by themselves. Cook again: textures that come from such files.
 
+- **B5** - A DDS without DX10 header (DXT1, DXT5, RGBA8...) does not state its color space. `loadImage`
+  now assumes sRGB when the usage is `albedo` or `ui` (not for float, BC4 and BC5 formats); every other
+  usage stays linear and `overrideColorSpace` still wins. The cooker used to encode such colors twice
+  (grey 128 -> 188). API: new `ContainerInfo::colorSpaceStated`, false for these files, whose
+  `colorSpace` stays `linear`. Cook again: albedo and ui textures that come from legacy DDS files.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

@@ -101,3 +101,8 @@ ASTC.
 
 * 32-bit masks without alpha (`X8R8G8B8`, `X8B8G8R8`): the fourth byte is unused and often 0. It reads
   as 255 (`ContainerInfo::opaqueAlpha`).
+* A file without DX10 header does not state its color space (`ContainerInfo::colorSpaceStated` is
+  false, `colorSpace` is `linear`). `loadImage` assumes sRGB for the usages `albedo` and `ui` only,
+  except in float, BC4 and BC5 formats; `ImageLoadOptions::overrideColorSpace` decides otherwise.
+* The DXGI format is written as is and is the only trace of the color space: an sRGB image stored as
+  `rgba8Unorm` reads back as linear. Give it an sRGB format (the cooker does) or use KTX2.

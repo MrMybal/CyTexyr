@@ -251,6 +251,9 @@ int cmdInspect(const Args& a) {
         std::printf("%s  %ux%ux%u  layers %u  mips %u  %s  %s  %s\n", kind == ContainerKind::dds ? "DDS" : "KTX2",
                     info.extent.width, info.extent.height, info.extent.depth, info.layers, info.mipLevels,
                     pixelFormatName(info.format), colorSpaceName(info.colorSpace), textureDimensionName(info.dimension));
+        if (!info.colorSpaceStated) {
+            std::printf("  color space not stated by the file: sRGB is assumed for the usages albedo and ui\n");
+        }
         return 0;
     }
     Image img;
