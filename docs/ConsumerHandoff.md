@@ -52,7 +52,9 @@ for (layer, mip >= tail) upload(reader.tailSubresource(tail, layer, mip));
 (`setDesiredMip(handle, MipStreamer::computeDesiredMip(w, h, screenW, screenH), priority)`,
 `update(loads, evictions)`, `onMipLoaded`). Each `MipLoadRequest` lists exact byte ranges per
 layer; after upload, lower the image view's min LOD to `residentFirstMip(handle)`. Evictions
-mean: raise min LOD first, then reuse the memory. Payload bytes are GPU-ready blocks
+mean: raise min LOD first, then reuse the memory. When a texture is removed during a load, still
+report the end of that load with `onMipLoaded` or `onMipLoadFailed`: its handle is only given again
+afterwards. Payload bytes are GPU-ready blocks
 (row-major blocks, tightly packed, `bufferRowLength = 0`).
 
 **Sparse Virtual Texturing**
@@ -68,8 +70,8 @@ mean: raise min LOD first, then reuse the memory. Payload bytes are GPU-ready bl
   mip tail (`tailWidth x tailHeight`, mips `>= tiledMipCount`).
 * Frame loop: read back feedback -> `beginFrame()` -> `addFeedback(words)` -> `update(requests)`
   -> fetch `request.offset / storedSize` -> copy the `(tile + 2*border)^2` payload to slot
-  `(slotX, slotY)` (texel origin `slot * tilePayloadSize`) -> `onTileLoaded(request)` -> upload
-  dirty page entries. Sample the physical cache with linear filtering and anisotropy up to the
+  `(slotX, slotY)` (texel origin `slot * tilePayloadSize`) -> `onTileLoaded(request)` with the
+  request unchanged (one of a previous `init` is ignored) -> upload dirty page entries. Sample the physical cache with linear filtering and anisotropy up to the
   border width (4 texels -> ~4x, 8 texels -> ~8-16x).
 * Struct layouts are identical in C++ and Slang (`GpuCommon.h` macros, `static_assert` on sizes,
   16-byte alignment). `slangc` was not available when this was written: compile the include once

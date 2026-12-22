@@ -7,6 +7,7 @@
 
 namespace cytexyr {
 
+/// Small and dense: usable as an index by the host. A handle is given again after removeTexture().
 using StreamHandle = std::uint32_t;
 inline constexpr StreamHandle kInvalidStreamHandle = 0xFFFFFFFFu;
 
@@ -49,6 +50,9 @@ public:
     explicit MipStreamer(const MipStreamerConfig& config = {});
 
     [[nodiscard]] StreamHandle addTexture(const TextureAsset& asset);
+    /// Report the end of a load of this texture even after its removal (onMipLoaded() or
+    /// onMipLoadFailed(), both ignored but for this): the handle is not given again before, so that a
+    /// late read never counts for another texture. A load never reported leaves its handle unused.
     void removeTexture(StreamHandle handle);
 
     /// Desired LOD (0 = full resolution; fractional values round down) and priority (higher first).
@@ -82,13 +86,15 @@ public:
     }
 
 private:
+    static constexpr std::uint32_t kNoMip = 0xFFFFFFFFu;
+
     struct Texture {
         bool alive = false;
         std::uint32_t mipCount = 0;
         std::uint32_t tailFirst = 0;
         std::uint32_t residentFirst = 0;
         std::uint32_t desired = 0;
-        std::uint32_t pendingMip = 0xFFFFFFFFu;
+        std::uint32_t pendingMip = kNoMip; // kept after the removal, until the load is reported
         float priority = 1.0f;
         std::vector<std::uint64_t> mipBytes;             // raw bytes, all layers
         std::vector<std::vector<MipByteRange>> ranges;  // per mip, per layer

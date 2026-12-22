@@ -42,6 +42,14 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   place. Sinon le chargement était abandonné mais le détail perdu, relu puis rechassé à chaque mise à
   jour (6 chargements et 6 évictions par image dans une scène immobile).
 
+- **B8** - La fin tardive d'une lecture ne compte plus pour une autre texture. `MipStreamer` : quand une
+  texture est retirée pendant un de ses chargements, sa poignée n'est pas redonnée avant que ce
+  chargement soit signalé (`onMipLoaded` ou `onMipLoadFailed`, à appeler même après `removeTexture`).
+  Les poignées restent petites et denses, car des hôtes s'en servent d'indice de tableau ; il n'y a donc
+  pas de génération dans leurs bits hauts. `SvtPageTable` avait le même défaut après un nouvel `init`,
+  et écrivait hors de ses tableaux quand la texture précédente était plus grande : API, nouveau champ
+  `SvtTileRequest::generation` (rendre la demande telle quelle).
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

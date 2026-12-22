@@ -29,7 +29,9 @@ StreamHandle MipStreamer::addTexture(const TextureAsset& asset) {
         m_residentBytes += t.mipBytes[m]; // tail: resident immediately
     }
     for (std::size_t i = 0; i < m_textures.size(); ++i) {
-        if (!m_textures[i].alive) {
+        // A slot whose last read is still running stays unused until it is reported: its end could
+        // not be told from the end of a read of the new texture.
+        if (!m_textures[i].alive && m_textures[i].pendingMip == kNoMip) {
             m_textures[i] = std::move(t);
             return static_cast<StreamHandle>(i);
         }
@@ -47,10 +49,12 @@ void MipStreamer::removeTexture(StreamHandle h) {
     for (std::uint32_t m = t.residentFirst; m < t.mipCount; ++m) {
         m_residentBytes -= t.mipBytes[m];
     }
-    if (t.pendingMip != 0xFFFFFFFFu) {
-        m_pendingBytes -= t.mipBytes[t.pendingMip];
+    const std::uint32_t pending = t.pendingMip;
+    if (pending != kNoMip) {
+        m_pendingBytes -= t.mipBytes[pending];
     }
     t = Texture{};
+    t.pendingMip = pending; // see addTexture()
 }
 
 void MipStreamer::setDesiredMip(StreamHandle h, float desiredMip, float priority) {
@@ -93,7 +97,7 @@ void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEvic
     std::vector<StreamHandle> candidates;
     for (StreamHandle h = 0; h < m_textures.size(); ++h) {
         const Texture& t = m_textures[h];
-        if (t.alive && t.pendingMip == 0xFFFFFFFFu && t.residentFirst > t.desired) {
+        if (t.alive && t.pendingMip == kNoMip && t.residentFirst > t.desired) {
             candidates.push_back(h);
         }
     }
@@ -164,12 +168,15 @@ void MipStreamer::update(std::vector<MipLoadRequest>& loads, std::vector<MipEvic
 
 void MipStreamer::onMipLoaded(StreamHandle h, std::uint32_t mip) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::onMipLoaded");
-    if (h >= m_textures.size() || !m_textures[h].alive || m_textures[h].pendingMip != mip) {
+    if (h >= m_textures.size() || mip == kNoMip || m_textures[h].pendingMip != mip) {
         return;
     }
     Texture& t = m_textures[h];
+    t.pendingMip = kNoMip;
+    if (!t.alive) {
+        return; // removed meanwhile: its handle can serve again
+    }
     m_pendingBytes -= t.mipBytes[mip];
-    t.pendingMip = 0xFFFFFFFFu;
     if (mip + 1 == t.residentFirst) {
         t.residentFirst = mip;
         m_residentBytes += t.mipBytes[mip];
@@ -178,11 +185,14 @@ void MipStreamer::onMipLoaded(StreamHandle h, std::uint32_t mip) {
 
 void MipStreamer::onMipLoadFailed(StreamHandle h, std::uint32_t mip) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::MipStreamer::onMipLoadFailed");
-    if (h >= m_textures.size() || !m_textures[h].alive || m_textures[h].pendingMip != mip) {
+    if (h >= m_textures.size() || mip == kNoMip || m_textures[h].pendingMip != mip) {
         return;
     }
-    m_pendingBytes -= m_textures[h].mipBytes[mip];
-    m_textures[h].pendingMip = 0xFFFFFFFFu;
+    Texture& t = m_textures[h];
+    t.pendingMip = kNoMip;
+    if (t.alive) {
+        m_pendingBytes -= t.mipBytes[mip];
+    }
 }
 
 std::uint32_t MipStreamer::residentFirstMip(StreamHandle h) const noexcept {
@@ -190,7 +200,7 @@ std::uint32_t MipStreamer::residentFirstMip(StreamHandle h) const noexcept {
 }
 
 bool MipStreamer::isLoadPending(StreamHandle h) const noexcept {
-    return h < m_textures.size() && m_textures[h].alive && m_textures[h].pendingMip != 0xFFFFFFFFu;
+    return h < m_textures.size() && m_textures[h].alive && m_textures[h].pendingMip != kNoMip;
 }
 
 } // namespace cytexyr

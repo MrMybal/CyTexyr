@@ -39,6 +39,13 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   Otherwise the load was given up but the detail was lost, loaded back and evicted again at every
   update (6 loads and 6 evictions per frame in a still scene).
 
+- **B8** - The late end of a read no longer counts for another texture. `MipStreamer`: when a texture is
+  removed while one of its loads is running, its handle is not given again before that load is
+  reported (`onMipLoaded` or `onMipLoadFailed`, to call even after `removeTexture`). Handles stay small
+  and dense, which hosts rely on to index arrays, so there is no generation in their high bits.
+  `SvtPageTable` had the same defect after a new `init`, and wrote out of its arrays when the previous
+  texture was larger: API, new `SvtTileRequest::generation` (give the request back unchanged).
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

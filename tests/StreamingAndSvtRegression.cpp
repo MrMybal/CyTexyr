@@ -236,6 +236,128 @@ void testMipStreamerDoesNotThrash() {
     CYTEXYR_CHECK(evicted > 0 && streamer.residentBytes() + (4ull << 20) > streamer.budgetBytes());
 }
 
+// The end of a read asked for a removed texture must not count for the one that came after it: that
+// one was reported resident down to a mip nobody uploaded, and the mip was never asked for again.
+void testMipStreamerLateLoads() {
+    std::vector<MipLoadRequest> loads;
+    std::vector<MipEviction> evictions;
+    for (bool success : {true, false}) {
+        MipStreamer streamer;
+        const StreamHandle first = streamer.addTexture(plannedAsset(1024, 4));
+        streamer.setDesiredMip(first, 0.0f);
+        streamer.update(loads, evictions);
+        CYTEXYR_CHECK(loads.size() == 1 && loads[0].texture == first && loads[0].mip == 3);
+        streamer.removeTexture(first); // its read is still running
+        CYTEXYR_CHECK(streamer.residentBytes() == 0 && streamer.pendingBytes() == 0);
+        const StreamHandle second = streamer.addTexture(plannedAsset(1024, 4));
+        streamer.setDesiredMip(second, 0.0f);
+        streamer.update(loads, evictions);
+        CYTEXYR_CHECK(loads.size() == 1 && loads[0].texture == second && loads[0].mip == 3);
+        const std::uint64_t resident = streamer.residentBytes();
+        if (success) {
+            streamer.onMipLoaded(first, 3);
+        } else {
+            streamer.onMipLoadFailed(first, 3);
+        }
+        CYTEXYR_CHECK(streamer.residentFirstMip(second) == 4 && streamer.isLoadPending(second));
+        CYTEXYR_CHECK(streamer.residentBytes() == resident && streamer.pendingBytes() == loads[0].gpuBytes);
+        streamer.onMipLoaded(second, 3);
+        CYTEXYR_CHECK(streamer.residentFirstMip(second) == 3 && !streamer.isLoadPending(second));
+        // Once the late read is reported the handle serves again: handles stay small and dense.
+        const StreamHandle third = streamer.addTexture(plannedAsset(256, 2));
+        CYTEXYR_CHECK(third == first && streamer.residentFirstMip(third) == 2);
+        streamer.onMipLoaded(third, 1); // never asked for
+        CYTEXYR_CHECK(streamer.residentFirstMip(third) == 2);
+        // Without a read in flight, a handle is reused at once.
+        streamer.removeTexture(second);
+        CYTEXYR_CHECK(streamer.addTexture(plannedAsset(256, 2)) == second);
+    }
+}
+
+/// Directory of an SVT texture, without any file behind it.
+TextureAsset plannedSvtAsset(std::uint32_t w, std::uint32_t h, std::uint32_t tileSize, std::uint32_t border = 4) {
+    TextureAsset a;
+    a.width = w;
+    a.height = h;
+    a.mipCount = fullMipCount(w, h);
+    a.format = PixelFormat::bc7Unorm;
+    a.svtTileSize = tileSize;
+    a.svtBorder = border;
+    while (std::max(mipExtent(w, a.mipTailFirstLevel), mipExtent(h, a.mipTailFirstLevel)) > tileSize) {
+        ++a.mipTailFirstLevel;
+    }
+    for (std::uint32_t m = 0; m < a.mipTailFirstLevel; ++m) {
+        for (std::uint32_t y = 0; y < (mipExtent(h, m) + tileSize - 1) / tileSize; ++y) {
+            for (std::uint32_t x = 0; x < (mipExtent(w, m) + tileSize - 1) / tileSize; ++x) {
+                CytexSvtTileEntry e;
+                e.mip = static_cast<std::uint16_t>(m);
+                e.tileX = static_cast<std::uint16_t>(x);
+                e.tileY = static_cast<std::uint16_t>(y);
+                e.offset = a.tiles.size() * 4096;
+                e.storedSize = e.rawSize = 4096;
+                a.tiles.push_back(e);
+            }
+        }
+    }
+    return a;
+}
+
+// Same with a page table: a request of the texture it served before (same size, so same tiles,
+// slots and offsets) must not mark a tile of the new one resident.
+void testSvtPageTableLateLoads() {
+    const TextureAsset asset = plannedSvtAsset(1024, 1024, 128);
+    const TextureAsset smaller = plannedSvtAsset(256, 256, 128);
+    std::vector<SvtTileRequest> stale;
+    std::vector<SvtTileRequest> fresh;
+    SvtPageTable table;
+    CYTEXYR_CHECK(table.init(asset).ok());
+    table.beginFrame();
+    table.requestTile(0, 7, 7);
+    table.update(stale);
+    CYTEXYR_CHECK(stale.size() == 3);
+    // Another texture in the same object, or in a new object that takes its place.
+    SvtPageTable other;
+    for (SvtPageTable* reused : {&table, &other}) {
+        CYTEXYR_CHECK(reused->init(asset).ok());
+        reused->beginFrame();
+        reused->requestTile(0, 7, 7);
+        reused->update(fresh);
+        CYTEXYR_CHECK(fresh.size() == 3);
+        for (const SvtTileRequest& r : stale) {
+            reused->onTileLoaded(r);
+        }
+        CYTEXYR_CHECK(reused->residentTileCount() == 0 && !reused->isResident(0, 7, 7));
+        for (const SvtTileRequest& r : stale) {
+            reused->onTileLoadFailed(r);
+        }
+        for (const SvtTileRequest& r : fresh) {
+            reused->onTileLoaded(r);
+        }
+        CYTEXYR_CHECK(reused->residentTileCount() == 3 && reused->isResident(0, 7, 7));
+    }
+    // A smaller texture has no such tile at all.
+    CYTEXYR_CHECK(table.init(smaller).ok());
+    for (SvtTileRequest r : stale) {
+        table.onTileLoaded(r);
+        table.onTileLoadFailed(r);
+        r.tileX = r.tileY = 0xFFFFFFu;
+        table.onTileLoaded(r);
+        table.onTileLoadFailed(r);
+    }
+    CYTEXYR_CHECK(table.residentTileCount() == 0);
+    // A host that rebuilds the request from the tile coordinates alone is still served.
+    table.beginFrame();
+    table.requestTile(0, 1, 1);
+    table.update(fresh);
+    CYTEXYR_CHECK(fresh.size() == 1);
+    SvtTileRequest rebuilt;
+    rebuilt.mip = fresh[0].mip;
+    rebuilt.tileX = fresh[0].tileX;
+    rebuilt.tileY = fresh[0].tileY;
+    table.onTileLoaded(rebuilt);
+    CYTEXYR_CHECK(table.isResident(0, 1, 1));
+}
+
 void testSvtBakeAndBorders() {
     for (std::uint32_t tile : {128u, 256u}) {
         for (std::uint32_t border : {4u, 8u}) {
@@ -604,6 +726,8 @@ int main() {
     testMipTailStreaming();
     testMipStreamer();
     testMipStreamerDoesNotThrash();
+    testMipStreamerLateLoads();
+    testSvtPageTableLateLoads();
     testSvtBakeAndBorders();
     std::vector<std::uint8_t> svtFile;
     CookedTexture svtCooked;

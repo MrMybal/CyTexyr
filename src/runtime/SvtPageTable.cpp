@@ -2,13 +2,24 @@
 #include "detail/Trace.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace cytexyr {
 
 namespace {
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+
+/// Never 0, which means "not checked" in a request.
+std::uint32_t nextGeneration() noexcept {
+    static std::atomic<std::uint32_t> last{0};
+    std::uint32_t g = 0;
+    while (g == 0) {
+        g = last.fetch_add(1, std::memory_order_relaxed) + 1;
+    }
+    return g;
 }
+} // namespace
 
 Status SvtPageTable::init(const TextureAsset& asset, const SvtPageTableConfig& config) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::init");
@@ -24,6 +35,7 @@ Status SvtPageTable::init(const TextureAsset& asset, const SvtPageTableConfig& c
     }
     *this = SvtPageTable{};
     m_config = config;
+    m_generation = nextGeneration();
     const std::uint32_t tiled = asset.svtTiledMipCount();
     const std::uint32_t t = asset.svtTileSize;
     std::uint32_t offset = 0;
@@ -200,6 +212,7 @@ void SvtPageTable::update(std::vector<SvtTileRequest>& requests) {
                 r.slotY = slot / m_config.physicalTilesX;
                 r.offset = m_tileOffset[node];
                 r.storedSize = m_tileStored[node];
+                r.generation = m_generation;
                 requests.push_back(r);
                 CYTEXYR_TRACE_ADD(tileRequests, 1);
             }
@@ -207,35 +220,36 @@ void SvtPageTable::update(std::vector<SvtTileRequest>& requests) {
     }
 }
 
+SvtPageTable::Tile* SvtPageTable::pendingTile(const SvtTileRequest& r) noexcept {
+    if ((r.generation != 0 && r.generation != m_generation) || r.mip >= m_mipInfos.size() ||
+        r.tileX >= m_mipInfos[r.mip].tilesX || r.tileY >= m_mipInfos[r.mip].tilesY) {
+        return nullptr;
+    }
+    Tile& t = m_tiles[tileNode(r.mip, r.tileX, r.tileY)];
+    return t.state == TileState::pending ? &t : nullptr;
+}
+
 void SvtPageTable::onTileLoaded(const SvtTileRequest& r) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::onTileLoaded");
-    if (r.mip >= m_mipInfos.size()) {
+    Tile* t = pendingTile(r);
+    if (t == nullptr) {
         return;
     }
-    const std::uint32_t node = tileNode(r.mip, r.tileX, r.tileY);
-    Tile& t = m_tiles[node];
-    if (t.state != TileState::pending) {
-        return;
-    }
-    t.state = TileState::resident;
-    t.lastUsed = m_frame;
+    t->state = TileState::resident;
+    t->lastUsed = m_frame;
     ++m_residentCount;
     m_entriesStale = true;
 }
 
 void SvtPageTable::onTileLoadFailed(const SvtTileRequest& r) {
     CYTEXYR_TRACE_SCOPE("CyTexyr::SvtPageTable::onTileLoadFailed");
-    if (r.mip >= m_mipInfos.size()) {
+    Tile* t = pendingTile(r);
+    if (t == nullptr) {
         return;
     }
-    const std::uint32_t node = tileNode(r.mip, r.tileX, r.tileY);
-    Tile& t = m_tiles[node];
-    if (t.state != TileState::pending) {
-        return;
-    }
-    m_slotOwner[t.slot] = kNone;
-    t.state = TileState::absent;
-    t.slot = kNone;
+    m_slotOwner[t->slot] = kNone;
+    t->state = TileState::absent;
+    t->slot = kNone;
 }
 
 void SvtPageTable::ensureEntries() const noexcept {
