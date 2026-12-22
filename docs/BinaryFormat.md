@@ -89,6 +89,8 @@ format, tail entries inside the tail range, SVT tiles inside the tiled mips. Hos
 * vkFormat from `PixelFormatInfo::vkFormat`; no supercompression.
 * Basic DFD with the exact sample layout; transfer = sRGB for sRGB formats or sRGB color spaces;
   primaries BT.709 / BT.2020 / Display P3 / ACEScc-AP1 (ACEScg) / unspecified (data).
+  On reading, an `_SRGB` format counts as an sRGB transfer, and unspecified primaries with an sRGB
+  transfer mean `srgb` (`data` only without the curve).
 * Key/values: `CyTexyr.colorSpace`, `CyTexyr.usage`, `KTXwriter`.
 * Levels stored smallest first, aligned to `lcm(texel block size, 4)`; layers then faces per level.
 

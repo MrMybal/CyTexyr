@@ -333,7 +333,8 @@ Status readKtx2Info(IReadSource& source, ContainerInfo& out) {
         CYTEXYR_RETURN_IF_ERROR(source.read(dfdOffset, dfd, sizeof(dfd)));
         const std::uint8_t primaries = dfd[4 + 9];
         const std::uint8_t transfer = dfd[4 + 10];
-        const bool srgbTf = transfer == kDfTransferSrgb;
+        // An _SRGB format is decoded by the GPU, whatever the descriptor says.
+        const bool srgbTf = transfer == kDfTransferSrgb || isSrgbFormat(info.format);
         switch (primaries) {
         case kDfPrimariesBt2020:
             info.colorSpace = ColorSpace::rec2020;
@@ -345,7 +346,8 @@ Status readKtx2Info(IReadSource& source, ContainerInfo& out) {
             info.colorSpace = srgbTf ? ColorSpace::displayP3 : ColorSpace::displayP3Linear;
             break;
         case kDfPrimariesUnspecified:
-            info.colorSpace = ColorSpace::data;
+            // The curve makes it a color; Rec.709 is then the usual meaning.
+            info.colorSpace = srgbTf ? ColorSpace::srgb : ColorSpace::data;
             break;
         default:
             info.colorSpace = srgbTf ? ColorSpace::srgb : ColorSpace::linear;

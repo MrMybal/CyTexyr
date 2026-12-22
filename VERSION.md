@@ -79,6 +79,12 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   is made of unit normals (mean length 0.87 before on fine relief). Cook again: normal maps reduced by
   `maxDimension`.
 
+- **B12** - Color space, two cases. A KTX2 file with an `_SRGB` format or an sRGB transfer, but whose
+  primaries are not specified, is read as `srgb` instead of `data`; an `_SRGB` format counts as sRGB
+  even if the descriptor says linear. `equirectToCubemap`, `cubemapToEquirect` and `fixCubemapEdges`
+  average images with the sRGB curve in linear light (black and white checkerboard: 0.735 instead of
+  0.50). Linear HDR environments do not change.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

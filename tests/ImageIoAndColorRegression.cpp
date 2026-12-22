@@ -799,6 +799,155 @@ void testChannelPacking() {
     CYTEXYR_CHECK_NEAR(pm.pixelsF()[1], g0, 1e-6);
 }
 
+// A KTX2 file with an _SRGB format whose primaries are not specified is a color texture: it was read
+// as `data`, which is never converted.
+void testKtx2ColorSpace() {
+    constexpr std::uint8_t kUnspecified = 0;
+    constexpr std::uint8_t kBt709 = 1;
+    constexpr std::uint8_t kDisplayP3 = 10;
+    constexpr std::uint8_t kLinear = 1;
+    constexpr std::uint8_t kSrgb = 2;
+    struct Case {
+        PixelFormat format;
+        std::uint8_t primaries, transfer;
+        ColorSpace expected;
+    };
+    const Case cases[] = {{PixelFormat::rgba8Srgb, kUnspecified, kSrgb, ColorSpace::srgb},
+                          {PixelFormat::bc7Srgb, kUnspecified, kSrgb, ColorSpace::srgb},
+                          {PixelFormat::rgba8Unorm, kUnspecified, kSrgb, ColorSpace::srgb},
+                          {PixelFormat::rgba8Srgb, kUnspecified, kLinear, ColorSpace::srgb}, // the GPU decodes it all the same
+                          {PixelFormat::rgba8Srgb, kBt709, kLinear, ColorSpace::srgb},
+                          {PixelFormat::rgba8Srgb, kDisplayP3, kLinear, ColorSpace::displayP3},
+                          {PixelFormat::rgba8Unorm, kDisplayP3, kLinear, ColorSpace::displayP3Linear},
+                          {PixelFormat::rgba8Unorm, kBt709, kLinear, ColorSpace::linear},
+                          {PixelFormat::rgba8Unorm, kUnspecified, kLinear, ColorSpace::data},
+                          {PixelFormat::bc5Unorm, kUnspecified, kLinear, ColorSpace::data}};
+    for (const Case& c : cases) {
+        ImageDesc d;
+        d.format = c.format;
+        d.width = d.height = 4;
+        d.colorSpace = ColorSpace::srgb;
+        std::vector<std::uint8_t> file;
+        CYTEXYR_CHECK(saveImageToMemory(Image(d), ImageFileFormat::ktx2, file).ok());
+        std::uint32_t dfd = 0;
+        std::memcpy(&dfd, file.data() + 48, 4);
+        file[dfd + 4 + 9] = c.primaries;
+        file[dfd + 4 + 10] = c.transfer;
+        std::memset(file.data() + 56, 0, 8); // no key / values, where CyTexyr states the color space
+        Image back;
+        CYTEXYR_CHECK(loadImageFromMemory(file, back).ok());
+        if (back.colorSpace() != c.expected) {
+            std::printf("  ktx2 %s, primaries %u, transfer %u: read as %s\n", pixelFormatName(c.format), c.primaries,
+                        c.transfer, colorSpaceName(back.colorSpace()));
+        }
+        CYTEXYR_CHECK(back.colorSpace() == c.expected);
+    }
+}
+
+/// Mean of the red channel over every layer of mip 0, in linear light.
+double linearMean(const Image& img) {
+    double sum = 0.0;
+    double count = 0.0;
+    for (std::uint32_t layer = 0; layer < img.layers(); ++layer) {
+        for (std::size_t i = 0; i < img.data(layer).size() / 16; ++i) {
+            sum += static_cast<double>(srgbToLinearReference(img.pixelsF(layer)[4 * i]));
+            count += 1.0;
+        }
+    }
+    return sum / count;
+}
+
+// Projections and edge fixes average light, not sRGB codes: a black and white checkerboard gives
+// 0.735, not 0.5.
+void testCubemapToolsInLinearLight() {
+    ImageDesc d;
+    d.format = PixelFormat::rgba32Float;
+    d.width = 256;
+    d.height = 128;
+    d.colorSpace = ColorSpace::srgb;
+    d.usage = TextureUsage::albedo;
+    Image panorama(d);
+    d.dimension = TextureDimension::textureCube;
+    d.width = d.height = 64;
+    d.layers = 6;
+    Image checkerCube(d);
+    for (Image* img : {&panorama, &checkerCube}) {
+        for (std::uint32_t layer = 0; layer < img->layers(); ++layer) {
+            for (std::size_t i = 0; i < img->data(layer).size() / 16; ++i) {
+                float* p = img->pixelsF(layer) + 4 * i;
+                p[0] = p[1] = p[2] = ((i % img->width() + i / img->width()) & 1) != 0 ? 1.0f : 0.0f;
+                p[3] = 0.5f;
+            }
+        }
+    }
+    CubemapConversionOptions options;
+    options.samplesPerAxis = 8;
+    Image cube;
+    CYTEXYR_CHECK(equirectToCubemap(panorama, 8, cube, options).ok());
+    CYTEXYR_CHECK(cube.colorSpace() == ColorSpace::srgb);
+    CYTEXYR_CHECK_NEAR(cube.pixelsF(4)[3], 0.5, 1e-6); // alpha has no curve
+    Image equirect;
+    CYTEXYR_CHECK(cubemapToEquirect(checkerCube, 16, 8, equirect, options).ok());
+    std::printf("  checkerboard through the projections: %.3f and %.3f\n",
+                static_cast<double>(linearToSrgbReference(static_cast<float>(linearMean(cube)))),
+                static_cast<double>(linearToSrgbReference(static_cast<float>(linearMean(equirect)))));
+    CYTEXYR_CHECK_NEAR(linearMean(cube), 0.5, 0.01);
+    CYTEXYR_CHECK_NEAR(linearMean(equirect), 0.5, 0.01);
+
+    // Linear, data and normal map values have no curve to undo.
+    for (int k = 0; k < 3; ++k) {
+        panorama.setColorSpace(k == 0 ? ColorSpace::linear : (k == 1 ? ColorSpace::data : ColorSpace::srgb));
+        panorama.setUsage(k == 2 ? TextureUsage::normalMap : TextureUsage::albedo);
+        CYTEXYR_CHECK(equirectToCubemap(panorama, 8, cube, options).ok());
+        double mean = 0.0;
+        for (std::uint32_t f = 0; f < 6; ++f) {
+            for (std::size_t i = 0; i < 64; ++i) {
+                mean += static_cast<double>(cube.pixelsF(f)[4 * i]) / (6.0 * 64.0);
+            }
+        }
+        CYTEXYR_CHECK_NEAR(mean, 0.5, 0.01);
+    }
+
+    // Edges between a white face and black ones.
+    d.width = d.height = 4;
+    Image faces(d);
+    std::fill_n(faces.pixelsF(0), 4 * 4 * 4, 1.0f);
+    CYTEXYR_CHECK(fixCubemapEdges(faces).ok());
+    CYTEXYR_CHECK_NEAR(faces.pixelsF(0)[4 * 4], 0.7354, 1e-3);  // left edge
+    CYTEXYR_CHECK_NEAR(faces.pixelsF(0)[5 * 4], 1.0, 0.0);      // inside: untouched
+    CYTEXYR_CHECK_NEAR(faces.pixelsF(0)[0], linearToSrgbReference(1.0f / 3.0f), 1e-3); // corner
+    d.width = d.height = 1;
+    Image tiny(d);
+    for (std::uint32_t f = 0; f < 3; ++f) {
+        tiny.pixelsF(f)[0] = 1.0f;
+    }
+    CYTEXYR_CHECK(fixCubemapEdges(tiny).ok());
+    CYTEXYR_CHECK_NEAR(tiny.pixelsF(5)[0], 0.7354, 1e-3);
+
+    // The mips of a cube undo the curve only once, edges included.
+    d.width = d.height = 16;
+    Image encoded = makeFloatImage(d, 31);
+    Image linear = encoded;
+    linear.setColorSpace(ColorSpace::linear);
+    for (std::uint32_t f = 0; f < 6; ++f) {
+        for (std::size_t i = 0; i < 16u * 16u * 4u; ++i) {
+            encoded.pixelsF(f)[i] = std::clamp(encoded.pixelsF(f)[i], 0.0f, 1.0f);
+            linear.pixelsF(f)[i] = (i & 3) == 3 ? encoded.pixelsF(f)[i] : srgbToLinearReference(encoded.pixelsF(f)[i]);
+        }
+    }
+    CYTEXYR_CHECK(generateMipmaps(encoded, MipSettings{}).ok() && generateMipmaps(linear, MipSettings{}).ok());
+    double worst = 0.0;
+    for (std::uint32_t m = 1; m < encoded.mipLevels(); ++m) {
+        for (std::uint32_t f = 0; f < 6; ++f) {
+            for (std::size_t i = 0; i < encoded.data(f, m).size() / 4; i += 4) {
+                worst = std::max(worst, std::fabs(static_cast<double>(srgbToLinearReference(encoded.pixelsF(f, m)[i])) -
+                                                  static_cast<double>(linear.pixelsF(f, m)[i])));
+            }
+        }
+    }
+    CYTEXYR_CHECK(worst < 1e-4);
+}
+
 void testCubemapTools() {
     // Face <-> direction mapping is a bijection on texel centers.
     int faceErrors = 0;
@@ -950,5 +1099,7 @@ int main() {
     testFormatConversion();
     testChannelPacking();
     testCubemapTools();
+    testCubemapToolsInLinearLight();
+    testKtx2ColorSpace();
     return cytexyr::test::finish("cytexyr_imageio_color_regression");
 }

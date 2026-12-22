@@ -554,7 +554,11 @@ Status fixFilteredEdges(Image& work, std::uint32_t mip, const MipPipeline& pipel
     if (!isCube(work) || !settings.cubemapEdgeFix) {
         return Status::success();
     }
-    CYTEXYR_RETURN_IF_ERROR(fixCubemapEdges(work, mip));
+    const ColorSpace colorSpace = work.colorSpace();
+    work.setColorSpace(ColorSpace::data); // what it holds is linear already, whatever its description
+    const Status fixed = fixCubemapEdges(work, mip);
+    work.setColorSpace(colorSpace);
+    CYTEXYR_RETURN_IF_ERROR(fixed);
     if (pipeline.normalMap()) {
         for (std::uint32_t layer = 0; layer < work.layers(); ++layer) {
             normalizeNormals(work.pixelsF(layer, mip), work.data(layer, mip).size() / 16);

@@ -114,7 +114,9 @@ with.
 ## Cubemaps
 
 Faces follow the D3D / Vulkan convention. `equirectToCubemap` / `cubemapToEquirect` supersample
-(2x2 by default) with bilinear lookups and are multithreaded deterministically. `fixCubemapEdges`
+(2x2 by default) with bilinear lookups and are multithreaded deterministically. Both, and
+`fixCubemapEdges`, average in linear light: images whose color space has the sRGB curve are decoded
+first and keep their color space on output. `fixCubemapEdges`
 (automatic in mip generation, `cubemapEdgeFix`) replaces edge texels by the average of the texels
 meeting at that cube edge (2 faces) or corner (3 faces), computed from directions so that it is
 orientation-proof; seams are byte-identical after the fix.

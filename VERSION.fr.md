@@ -87,6 +87,12 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   de normales réduite est fait de normales unitaires (longueur moyenne de 0,87 avant sur un relief
   fin). À recuire : les cartes de normales réduites par `maxDimension`.
 
+- **B12** - Espace de couleur, deux cas. Un KTX2 au format `_SRGB` ou à la courbe sRGB, mais dont les
+  primaires ne sont pas précisées, est lu comme `srgb` au lieu de `data` ; un format `_SRGB` compte
+  comme sRGB même si le descripteur dit linéaire. `equirectToCubemap`, `cubemapToEquirect` et
+  `fixCubemapEdges` font la moyenne en lumière linéaire pour les images qui ont la courbe sRGB (damier
+  noir et blanc : 0,735 au lieu de 0,50). Les environnements HDR linéaires ne changent pas.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format
