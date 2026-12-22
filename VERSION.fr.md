@@ -50,6 +50,11 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   et écrivait hors de ses tableaux quand la texture précédente était plus grande : API, nouveau champ
   `SvtTileRequest::generation` (rendre la demande telle quelle).
 
+- **O1** - Une cuisson SVT encode les mips en tuiles une seule fois, dans les tuiles, et recopie leurs
+  blocs dans `CookedTexture::image`, qui contient toujours tous les mips, à l'octet près comme avant.
+  Elle coûte maintenant presque autant qu'une cuisson classique (c'était 1,8 fois plus long pour une
+  texture BC7 de 4096).
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format

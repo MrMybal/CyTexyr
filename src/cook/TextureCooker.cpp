@@ -1,5 +1,6 @@
 #include "cytexyr/cook/TextureCooker.h"
 #include "detail/FiniteValues.h"
+#include "detail/SvtTiles.h"
 #include "detail/Trace.h"
 
 #include "cytexyr/cook/SvtBaker.h"
@@ -74,6 +75,44 @@ ColorSpace defaultOutputColorSpace(TextureUsage usage, ColorSpace source, PixelF
     }
     // 8-bit / BCn / ASTC LDR color: perceptual sRGB-style encoding.
     return colorPrimariesOf(source) == ColorPrimaries::displayP3 ? ColorSpace::displayP3 : ColorSpace::srgb;
+}
+
+/// encodeImage() for a chain whose large mips are already encoded as SVT tiles: their blocks are
+/// copied from the tiles (blocks are independent, the result is the same) and only the others are
+/// encoded.
+Status encodeAroundTiles(const Image& chain, PixelFormat format, const BlockEncodeSettings& settings,
+                         const CytexSvtPayload& svt, bool wrappedBorders, Image& out) {
+    const PixelFormatInfo& info = pixelFormatInfo(format);
+    ImageDesc d = chain.desc();
+    d.format = format;
+    Image result;
+    CYTEXYR_RETURN_IF_ERROR(Image::create(d, result));
+    const auto fromTiles = [&](std::uint32_t mip) {
+        const Extent3D e = chain.mipExtent(mip);
+        // A tile completes the last blocks of a mip with its border. Clamped, that is what
+        // encodeSurface() does too; wrapped, those blocks would differ.
+        const bool wholeBlocks = e.width % info.blockWidth == 0 && e.height % info.blockHeight == 0;
+        return mip < svt.tiledMipCount && (wholeBlocks || !wrappedBorders);
+    };
+    std::vector<std::uint8_t> blocks;
+    for (std::uint32_t layer = 0; layer < d.layers; ++layer) {
+        for (std::uint32_t mip = 0; mip < d.mipLevels; ++mip) {
+            if (!fromTiles(mip)) {
+                const Extent3D e = chain.mipExtent(mip);
+                CYTEXYR_RETURN_IF_ERROR(encodeSurface(chain.pixelsF(layer, mip), e.width, e.height, format, settings, blocks));
+                CYTEXYR_RETURN_IF_ERROR(result.setData(layer, mip, blocks));
+            }
+        }
+    }
+    for (const CytexSvtTileData& tile : svt.tiles) {
+        if (fromTiles(tile.mip)) {
+            const Extent3D e = chain.mipExtent(tile.mip);
+            detail::copySvtTileInterior(info, svt.tileSize, svt.border, e.width, e.height, tile.tileX, tile.tileY,
+                                        tile.bytes.data(), result.data(tile.layer, tile.mip).data());
+        }
+    }
+    out = std::move(result);
+    return Status::success();
 }
 
 } // namespace
@@ -170,16 +209,11 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
                  ? toSrgbFormat(format)
                  : toLinearFormat(format);
 
-    // 6. Block encode.
+    // 6. Block encode, after the optional SVT tiles: the mips they cover are not encoded twice.
     BlockEncodeSettings bs;
     bs.quality = settings.quality;
     bs.jobs = settings.jobs;
     CookedTexture cooked;
-    CYTEXYR_RETURN_IF_ERROR(encodeImage(work, format, bs, cooked.image));
-    cooked.image.setColorSpace(work.colorSpace());
-    cooked.image.setUsage(usage);
-
-    // 7. Optional SVT tiles.
     if (settings.svtTileSize != 0) {
         SvtBakeSettings sv;
         sv.tileSize = settings.svtTileSize;
@@ -188,6 +222,13 @@ Status cookTexture(const Image& source, const TexCookSettings& settings, CookedT
         sv.encode = bs;
         CYTEXYR_RETURN_IF_ERROR(bakeSvtTiles(work, format, sv, cooked.svt));
     }
+    if (cooked.svt.tiledMipCount != 0 && isCompressedFormat(format)) {
+        CYTEXYR_RETURN_IF_ERROR(encodeAroundTiles(work, format, bs, cooked.svt, settings.mips.wrap == MipWrap::wrap, cooked.image));
+    } else {
+        CYTEXYR_RETURN_IF_ERROR(encodeImage(work, format, bs, cooked.image));
+    }
+    cooked.image.setColorSpace(work.colorSpace());
+    cooked.image.setUsage(usage);
     out = std::move(cooked);
     return Status::success();
 }

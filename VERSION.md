@@ -46,6 +46,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   `SvtPageTable` had the same defect after a new `init`, and wrote out of its arrays when the previous
   texture was larger: API, new `SvtTileRequest::generation` (give the request back unchanged).
 
+- **O1** - An SVT cook encodes the tiled mips once, as tiles, and copies their blocks into
+  `CookedTexture::image`, which still holds every mip, byte for byte as before. Its cost is now close
+  to that of a classic cook (it was 1.8 times as long for a 4096 BC7 texture).
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

@@ -21,7 +21,8 @@ the tile size are cut into tiles of `(T + 2B)^2` texels; border texels are the n
 of the same mip (clamped at the edge, wrapped for `MipWrap::wrap`), so hardware bilinear /
 anisotropic filtering inside a slot never reads foreign data. The remaining mips form the
 resident tail (uploaded as a small regular texture). Tiles are block-encoded independently
-(parallel, deterministic) and stored 4 KiB aligned.
+(parallel, deterministic) and stored 4 KiB aligned. Tiled mips are encoded only once:
+`CookedTexture::image` receives a copy of the tile interiors, so it still holds every mip.
 
 Guarantees tested: every border texel equals the clamped/wrapped virtual texel, adjacent tiles
 agree on shared seams, tile interiors re-assemble to the classic block encoding bit for bit, the

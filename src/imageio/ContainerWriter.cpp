@@ -4,6 +4,7 @@
 #include "cytexyr/runtime/CytexReader.h"
 #include "detail/Binary.h"
 #include "detail/ContainerFormats.h"
+#include "detail/SvtTiles.h"
 
 #include <algorithm>
 #include <cstring>
@@ -344,17 +345,11 @@ Status assembleSvtMip(CytexReader& reader, std::uint32_t layer, std::uint32_t mi
     const PixelFormatInfo& info = pixelFormatInfo(a.format);
     const std::uint32_t mipW = mipExtent(a.width, mip);
     const std::uint32_t mipH = mipExtent(a.height, mip);
-    const std::uint32_t bw = info.blockWidth;
-    const std::uint32_t bh = info.blockHeight;
     const std::uint32_t t = a.svtTileSize;
-    const std::uint32_t payload = a.svtTilePayloadSize();
-    if (t % bw != 0 || a.svtBorder % bw != 0 || t % bh != 0 || a.svtBorder % bh != 0) {
+    if (t % info.blockWidth != 0 || a.svtBorder % info.blockWidth != 0 || t % info.blockHeight != 0 ||
+        a.svtBorder % info.blockHeight != 0) {
         return Status(StatusCode::corruptData, "SVT tiles not aligned to blocks");
     }
-    const std::uint32_t dstBlocksX = blockCount(mipW, bw);
-    const std::uint32_t dstBlocksY = blockCount(mipH, bh);
-    const std::uint32_t tileBlocksX = blockCount(payload, bw);
-    const std::uint32_t bpb = info.bytesPerBlock;
     const std::uint32_t tilesX = (mipW + t - 1) / t;
     const std::uint32_t tilesY = (mipH + t - 1) / t;
     std::vector<std::uint8_t> tile;
@@ -365,15 +360,7 @@ Status assembleSvtMip(CytexReader& reader, std::uint32_t layer, std::uint32_t mi
                 return Status(StatusCode::corruptData, "missing SVT tile");
             }
             CYTEXYR_RETURN_IF_ERROR(reader.readSvtTile(index, tile));
-            const std::uint32_t originX = tx * (t / bw);
-            const std::uint32_t originY = ty * (t / bh);
-            for (std::uint32_t by = 0; by < t / bh && originY + by < dstBlocksY; ++by) {
-                const std::uint32_t srcRow = a.svtBorder / bh + by;
-                const std::uint32_t count = std::min(t / bw, dstBlocksX - originX);
-                std::memcpy(dst.data() + (static_cast<std::size_t>(originY + by) * dstBlocksX + originX) * bpb,
-                            tile.data() + (static_cast<std::size_t>(srcRow) * tileBlocksX + a.svtBorder / bw) * bpb,
-                            static_cast<std::size_t>(count) * bpb);
-            }
+            copySvtTileInterior(info, t, a.svtBorder, mipW, mipH, tx, ty, tile.data(), dst.data());
         }
     }
     return Status::success();

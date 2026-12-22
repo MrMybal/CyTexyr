@@ -505,6 +505,69 @@ void testSvtCytex(std::vector<std::uint8_t>& fileOut, CookedTexture& cookedOut) 
     CYTEXYR_CHECK(same);
 }
 
+/// Forwards to a serial loop and keeps the size of every batch.
+class RecordingJobSystem final : public IJobSystem {
+public:
+    void parallelFor(std::uint32_t taskCount, const std::function<void(std::uint32_t)>& task) override {
+        batches.push_back(taskCount);
+        for (std::uint32_t i = 0; i < taskCount; ++i) {
+            task(i);
+        }
+    }
+    [[nodiscard]] std::uint32_t concurrency() const noexcept override {
+        return 1;
+    }
+    std::vector<std::uint32_t> batches;
+};
+
+// The tiled mips are encoded once, as tiles, and `CookedTexture::image` still holds every mip, byte
+// for byte what a cook without SVT gives.
+void testSvtCookEncodesOnce() {
+    struct Case {
+        PixelFormat format;
+        std::uint32_t width, height;
+        MipWrap wrap;
+    };
+    std::vector<Case> cases = {{PixelFormat::bc7Srgb, 1024, 1024, MipWrap::clamp}, {PixelFormat::bc1RgbaSrgb, 1024, 512, MipWrap::wrap},
+                               {PixelFormat::bc7Unorm, 1003, 517, MipWrap::clamp}, {PixelFormat::bc1RgbaSrgb, 1003, 517, MipWrap::wrap},
+                               {PixelFormat::rgba8Srgb, 700, 300, MipWrap::wrap}};
+    if (isAstcEncoderAvailable()) {
+        cases.push_back({PixelFormat::astc4x4Srgb, 515, 300, MipWrap::clamp});
+        cases.push_back({PixelFormat::astc8x8Srgb, 515, 300, MipWrap::clamp});
+    }
+    for (const Case& c : cases) {
+        const Image source = makeAlbedo(c.width, c.height, 21);
+        TexCookSettings s;
+        s.format = c.format;
+        s.quality = EncodeQuality::fast;
+        s.mips.wrap = c.wrap;
+        RecordingJobSystem classicJobs;
+        s.jobs = &classicJobs;
+        CookedTexture classic;
+        CYTEXYR_CHECK(cookTexture(source, s, classic).ok());
+        s.svtTileSize = 128;
+        s.svtBorder = pixelFormatInfo(c.format).blockWidth == 8 ? 8 : 4;
+        RecordingJobSystem svtJobs;
+        s.jobs = &svtJobs;
+        CookedTexture tiled;
+        CYTEXYR_CHECK(cookTexture(source, s, tiled).ok());
+        bool same = classic.image.desc() == tiled.image.desc() && !tiled.svt.tiles.empty();
+        for (std::uint32_t m = 0; same && m < classic.image.mipLevels(); ++m) {
+            same = std::ranges::equal(classic.image.data(0, m), tiled.image.data(0, m));
+        }
+        CYTEXYR_CHECK(same);
+        // The rows of blocks of a mip are one batch: those of mip 0 are no longer encoded as such,
+        // unless wrapped borders fill its last, incomplete blocks with other texels.
+        const PixelFormatInfo& info = pixelFormatInfo(c.format);
+        if (info.compressed && info.family != BlockFamily::astc) {
+            const std::uint32_t rows = blockCount(c.height, info.blockHeight);
+            const bool reused = c.wrap == MipWrap::clamp || (c.width % 4 == 0 && c.height % 4 == 0);
+            CYTEXYR_CHECK(std::ranges::count(classicJobs.batches, rows) == 1);
+            CYTEXYR_CHECK(std::ranges::count(svtJobs.batches, rows) == (reused ? 0 : 1));
+        }
+    }
+}
+
 void testSvtPageTable() {
     // Uncompressed SVT so the physical cache can be simulated exactly on the CPU.
     TexCookSettings s;
@@ -732,6 +795,7 @@ int main() {
     std::vector<std::uint8_t> svtFile;
     CookedTexture svtCooked;
     testSvtCytex(svtFile, svtCooked);
+    testSvtCookEncodesOnce();
     testSvtPageTable();
     testSvtPageTableOddSizes();
     return cytexyr::test::finish("cytexyr_streaming_svt_regression");
