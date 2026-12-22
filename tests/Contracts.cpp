@@ -7,8 +7,12 @@
 
 #include <atomic>
 #include <bit>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -325,6 +329,47 @@ void testJobSystem() {
     CYTEXYR_CHECK(seq == 45);
 }
 
+// Batches of different sizes in quick succession: a worker that wakes up after the end of its batch
+// must not take part in the next one with a stale index (a task run twice, then an endless wait).
+void testJobSystemShortBatches() {
+    std::atomic<std::uint64_t> batches{0};
+    std::atomic<bool> over{false};
+    std::thread watchdog([&] { // a hang would block the whole suite: report it instead
+        std::uint64_t last = 0;
+        auto since = std::chrono::steady_clock::now();
+        while (!over.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            const std::uint64_t now = batches.load();
+            if (now != last) {
+                last = now;
+                since = std::chrono::steady_clock::now();
+            } else if (std::chrono::steady_clock::now() - since > std::chrono::seconds(20)) {
+                std::printf("[FAIL] parallelFor never returned (batch %llu)\n", static_cast<unsigned long long>(now));
+                std::fflush(stdout);
+                std::_Exit(1);
+            }
+        }
+    });
+    bool once = true;
+    for (std::uint32_t threads : {8u, 16u, 24u}) {
+        ThreadPoolJobSystem pool(threads);
+        std::vector<std::atomic<std::uint32_t>> hits(60);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+        for (std::uint32_t round = 0; std::chrono::steady_clock::now() < end; ++round) {
+            const std::uint32_t count = round % 2 == 0 ? 2u : 60u;
+            pool.parallelFor(count, [&](std::uint32_t i) { hits[i].fetch_add(1, std::memory_order_relaxed); });
+            for (std::uint32_t i = 0; i < 60; ++i) {
+                once = once && hits[i].exchange(0, std::memory_order_relaxed) == (i < count ? 1u : 0u);
+            }
+            batches.fetch_add(1);
+        }
+    }
+    over.store(true);
+    watchdog.join();
+    std::printf("  %llu short batches on 8 / 16 / 24 threads\n", static_cast<unsigned long long>(batches.load()));
+    CYTEXYR_CHECK(once);
+}
+
 } // namespace
 
 int main() {
@@ -336,5 +381,6 @@ int main() {
     testHalf();
     testCpuDispatch();
     testJobSystem();
+    testJobSystemShortBatches();
     return cytexyr::test::finish("cytexyr_contracts");
 }

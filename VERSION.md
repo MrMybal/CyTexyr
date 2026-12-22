@@ -21,6 +21,10 @@ Corrections of the library audit of 2026-12-22 (numbers of its sheet). The `.cyt
   mips do. The reduction of an HDRI no longer leaves black texels around strong lights. Direct
   `resizeImage` calls lose their overshoot too. Cook again: textures reduced by `maxDimension`.
 
+- **B1** - `ThreadPoolJobSystem::parallelFor` can no longer wait forever. A worker that woke up after
+  the end of its batch could take part in the next one with a stale index: one task run twice, and a
+  completion count that never matched. Hosts with their own `IJobSystem` were not concerned.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes reported by Cyngine (second handoff, 2026-12-13). No API, format or numeric change.

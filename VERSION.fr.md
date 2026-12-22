@@ -22,6 +22,10 @@ en 1.0. « À recuire » signale les textures dont les octets cuits changent.
   directs à `resizeImage` perdent aussi leurs dépassements. À recuire : les textures réduites par
   `maxDimension`.
 
+- **B1** - `ThreadPoolJobSystem::parallelFor` ne peut plus attendre sans fin. Un fil réveillé après la
+  fin de son lot pouvait entrer dans le suivant avec un ancien numéro : une tâche faite deux fois, et
+  un compte de fin jamais atteint. Les hôtes qui ont leur propre `IJobSystem` n'étaient pas touchés.
+
 ## 0.1.2 (2026-12-16)
 
 Corrections signalées par Cyngine (deuxième envoi, 2026-12-13). Aucun changement d'API, de format
