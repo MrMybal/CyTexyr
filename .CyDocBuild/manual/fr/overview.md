@@ -4,12 +4,12 @@ title: CyTexyr
 description: Préparez des textures GPU et chargez-les progressivement dans votre application C++.
 section: Premiers pas
 order: 0
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Rôle de CyTexyr {#purpose}
 
-CyTexyr 0.1.1 est une bibliothèque de textures C++20 autonome de l'écosystème
+CyTexyr 0.1.2 est une bibliothèque de textures C++20 autonome de l'écosystème
 Cyngine. Elle charge les images, gère les couleurs, génère les mipmaps, encode
 les blocs GPU et stocke les textures dans le conteneur de streaming `.cytex` 1.0.
 Le runtime lit ces données et planifie la résidence des mips ou des tuiles de

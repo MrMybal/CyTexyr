@@ -4,12 +4,12 @@ title: CyTexyr
 description: Prepare GPU textures and stream them from your C++ application.
 section: Getting started
 order: 0
-revision: 2
+revision: 3
 ---
 
 ## What CyTexyr does {#purpose}
 
-CyTexyr 0.1.1 is a standalone C++20 texture library in the Cyngine ecosystem.
+CyTexyr 0.1.2 is a standalone C++20 texture library in the Cyngine ecosystem.
 It loads images, manages color, generates mipmaps, encodes GPU blocks and stores
 textures in the `.cytex` 1.0 streaming container. The runtime reads cooked data
 and schedules mip or Sparse Virtual Texturing (SVT) residency.
